@@ -72,7 +72,9 @@ export interface ConsumerConfig {
 
 export function startConsumer(config: ConsumerConfig): void {
   const { stream, group, consumer, handler, batchSize = 10, blockMs = 2000 } = config;
-  const client = createRedisClient();
+  // Dedicated connection: XREADGROUP BLOCK holds its socket for up to blockMs,
+  // which would stall every cache/request command sharing the singleton client.
+  const client = createRedisClient().duplicate();
 
   const run = async (): Promise<void> => {
     while (true) {
