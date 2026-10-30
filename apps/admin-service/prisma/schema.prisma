@@ -47,6 +47,21 @@ model SlaRule {
   @@unique([category, priority], name: "category_priority")
 }
 
+// Local read model of complaint-service data, projected from complaints:events.
+// Dashboard and SLA queries read this instead of calling complaint-service.
+model ComplaintView {
+  id         String   @id
+  reporterId String
+  category   String
+  priority   String
+  status     String
+  createdAt  DateTime
+  // Timestamp of the last applied change; older events are ignored
+  updatedAt  DateTime
+
+  @@index([status])
+}
+
 enum PermLevel {
   OFFICER
   MANAGER

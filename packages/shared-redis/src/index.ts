@@ -103,7 +103,8 @@ export function startConsumer(config: ConsumerConfig): void {
               continue;
             }
 
-            const idempotencyKey = `processed:${event.event_id}`;
+            // Scoped per group: every group must process each event once on its own
+            const idempotencyKey = `processed:${group}:${event.event_id}`;
             const alreadyProcessed = await client.exists(idempotencyKey);
 
             if (alreadyProcessed) {

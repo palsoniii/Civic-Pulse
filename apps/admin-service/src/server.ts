@@ -4,6 +4,7 @@ import { buildApp } from "./app";
 import { env } from "./config/env";
 import { prisma } from "./prisma/client";
 import { startTestConsumer } from "./events/test-consumer";
+import { startComplaintProjection } from "./events/complaint-projection";
 
 const logger = createLogger("admin-service");
 
@@ -13,6 +14,10 @@ async function main(): Promise<void> {
 
     const server = app.listen(port, () => {
         logger.info("Admin service started", { port });
+    });
+
+    startComplaintProjection().catch((error) => {
+        logger.error("Failed to start complaint projection", { err: String(error) });
     });
 
     if (env.NODE_ENV === "development") {

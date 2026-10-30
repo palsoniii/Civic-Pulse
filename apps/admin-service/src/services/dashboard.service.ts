@@ -1,5 +1,3 @@
-import axios from "axios";
-import { createRedisClient } from "@civicpulse/shared-redis";
 import { prisma } from "../prisma/client";
 
 export interface DashboardSummary {
@@ -9,53 +7,26 @@ export interface DashboardSummary {
     departments: number;
 }
 
-async function fetchComplaintCount(
-    status: "OPEN" | "IN_PROGRESS" | "RESOLVED",
-    adminUserId: string,
-    traceId: string
-): Promise<number> {
-    const response = await axios.get(`${process.env.COMPLAINT_SERVICE_URL}/api/v1/complaints`, {
-        headers: {
-            "x-internal-service": "admin-service",
-            "x-user-id": adminUserId,
-            "x-user-role": "ADMIN",
-            "x-trace-id": traceId,
-        },
-        params: {
-            status,
-            limit: 1,
-            page: 1,
-        },
-        timeout: 5000,
-    });
-
-    return Number(response.data.total ?? 0);
-}
-
-export async function getSummary(adminUserId: string, traceId: string): Promise<DashboardSummary> {
-    const redis = createRedisClient();
-    const cacheKey = "admin:dashboard:summary";
-    const cached = await redis.get(cacheKey);
-
-    if (cached) {
-        return JSON.parse(cached) as DashboardSummary;
-    }
-
-    const [open, inProgress, resolved, departments] = await Promise.all([
-        fetchComplaintCount("OPEN", adminUserId, traceId),
-        fetchComplaintCount("IN_PROGRESS", adminUserId, traceId),
-        fetchComplaintCount("RESOLVED", adminUserId, traceId),
+/**
+ * Counts come from the local ComplaintView read model (fed by complaints:events),
+ * so the dashboard works without calling complaint-service.
+ */
+export async function getSummary(): Promise<DashboardSummary> {
+    const [byStatus, departments] = await Promise.all([
+        prisma.complaintView.groupBy({
+            by: ["status"],
+            _count: { _all: true },
+        }),
         prisma.department.count(),
     ]);
 
-    const summary: DashboardSummary = {
-        open,
-        in_progress: inProgress,
-        resolved,
+    const countFor = (status: string): number =>
+        byStatus.find((row) => row.status === status)?._count._all ?? 0;
+
+    return {
+        open: countFor("OPEN"),
+        in_progress: countFor("IN_PROGRESS"),
+        resolved: countFor("RESOLVED"),
         departments,
     };
-
-    await redis.set(cacheKey, JSON.stringify(summary), "EX", 60);
-
-    return summary;
 }

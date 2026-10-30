@@ -1,5 +1,4 @@
 import { prisma } from "../prisma/client";
-import { fetchComplaintDetails } from "./assignment.service";
 
 export interface SlaViolation {
     complaintId: string;
@@ -9,7 +8,7 @@ export interface SlaViolation {
     hoursOverdue: number;
 }
 
-export async function getSlaViolations(adminUserId: string, traceId: string): Promise<SlaViolation[]> {
+export async function getSlaViolations(): Promise<SlaViolation[]> {
     const [rules, assignments] = await Promise.all([
         prisma.slaRule.findMany(),
         prisma.assignment.findMany({
@@ -17,18 +16,17 @@ export async function getSlaViolations(adminUserId: string, traceId: string): Pr
         }),
     ]);
 
-    const complaintCache = new Map<string, Awaited<ReturnType<typeof fetchComplaintDetails>>>();
+    // One local query instead of one complaint-service call per assignment
+    const complaints = await prisma.complaintView.findMany({
+        where: { id: { in: [...new Set(assignments.map((assignment) => assignment.complaintId))] } },
+    });
+    const complaintsById = new Map(complaints.map((complaint) => [complaint.id, complaint]));
     const violations: SlaViolation[] = [];
 
     for (const assignment of assignments) {
-        let complaint = complaintCache.get(assignment.complaintId);
+        const complaint = complaintsById.get(assignment.complaintId);
 
-        if (!complaint) {
-            complaint = await fetchComplaintDetails(assignment.complaintId, adminUserId, traceId);
-            complaintCache.set(assignment.complaintId, complaint);
-        }
-
-        if (complaint.status !== "IN_PROGRESS") {
+        if (!complaint || complaint.status !== "IN_PROGRESS") {
             continue;
         }
 
