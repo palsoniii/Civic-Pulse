@@ -35,7 +35,10 @@ apiClient.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config as typeof error.config & { _retry?: boolean };
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // A 401 from login/register/refresh means bad credentials, not an expired token
+    const isAuthRequest = /\/users\/(login|register|refresh)$/.test(originalRequest?.url ?? '');
+
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest) {
       if (isRefreshing) {
         return new Promise<string>((resolve, reject) => {
           failedQueue.push({ resolve, reject });
