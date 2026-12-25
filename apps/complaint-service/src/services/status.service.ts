@@ -1,5 +1,5 @@
 import { AppError } from "@civicpulse/shared-middleware";
-import { ComplaintStatus } from "@prisma/client";
+import { ComplaintStatus } from "../prisma/client";
 
 // ─────────────────────────────────────────────
 // State Machine

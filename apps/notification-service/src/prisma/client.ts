@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "../../generated/client";
 
 declare global {
     // eslint-disable-next-line no-var
@@ -14,3 +14,5 @@ export const prisma: PrismaClient =
 if (process.env.NODE_ENV !== "production") {
     global.__notificationPrisma = prisma;
 }
+
+export * from "../../generated/client";

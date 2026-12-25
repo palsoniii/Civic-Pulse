@@ -5,7 +5,7 @@ import { AppError } from "@civicpulse/shared-middleware";
 import { prisma } from "../prisma/client";
 import { createRedisClient } from "@civicpulse/shared-redis";
 import { env } from "../config/env";
-import type { Prisma, User } from "@prisma/client";
+import type { Prisma, User } from "../prisma/client";
 
 const BCRYPT_ROUNDS = 10;
 const REFRESH_TOKEN_TTL_DAYS = 7;

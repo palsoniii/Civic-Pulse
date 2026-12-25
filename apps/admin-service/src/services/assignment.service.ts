@@ -1,5 +1,5 @@
 import axios from "axios";
-import type { Assignment } from "@prisma/client";
+import type { Assignment } from "../prisma/client";
 import { AppError, signServiceToken } from "@civicpulse/shared-middleware";
 import { prisma } from "../prisma/client";
 import { publishComplaintAssigned } from "../events/publishers";

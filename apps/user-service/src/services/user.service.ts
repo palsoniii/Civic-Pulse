@@ -1,6 +1,6 @@
 import { prisma } from "../prisma/client";
 import { createRedisClient } from "@civicpulse/shared-redis";
-import type { User, UserPreference } from "@prisma/client";
+import type { User, UserPreference } from "../prisma/client";
 
 const PROFILE_TTL_SECONDS = 300; // 5 min
 

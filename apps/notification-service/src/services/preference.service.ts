@@ -1,4 +1,4 @@
-import type { NotificationPreference } from "@prisma/client";
+import type { NotificationPreference } from "../prisma/client";
 import { prisma } from "../prisma/client";
 
 export async function getPreferences(userId: string): Promise<NotificationPreference> {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "../generated/client";
 
 const prisma = new PrismaClient();
 

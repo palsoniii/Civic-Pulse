@@ -1,4 +1,4 @@
-import type { Department } from "@prisma/client";
+import type { Department } from "../prisma/client";
 import { AppError } from "@civicpulse/shared-middleware";
 import { prisma } from "../prisma/client";
 

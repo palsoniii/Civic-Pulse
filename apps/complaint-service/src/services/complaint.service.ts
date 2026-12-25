@@ -1,7 +1,7 @@
 import { prisma } from "../prisma/client";
 import { assertValidTransition } from "./status.service";
 import { buildEvent } from "../events/publishers";
-import { ComplaintStatus, Category, Priority } from "@prisma/client";
+import { ComplaintStatus, Category, Priority } from "../prisma/client";
 import type {
     ComplaintCreatedPayload,
     StatusChangedPayload,

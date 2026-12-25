@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { AppError, getViewer } from "@civicpulse/shared-middleware";
 import { CreateComplaintSchema } from "@civicpulse/shared-types";
-import { ComplaintStatus, Category } from "@prisma/client";
+import { ComplaintStatus, Category } from "../prisma/client";
 import {
     createComplaint,
     listComplaints,

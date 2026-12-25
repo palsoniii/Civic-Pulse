@@ -16,20 +16,19 @@ for p in shared-types shared-middleware shared-redis; do (cd "packages/$p" && ts
 
 LOGS="$(mktemp -d)"
 trap 'rm -rf "$LOGS"' EXIT
-run() { (cd "$1" && vitest run) >"$LOGS/$(basename "$1")" 2>&1 || touch "$LOGS/$(basename "$1").failed"; }
 
-# Services with a database run one at a time: they still share one generated Prisma client (audit O-05).
-with_database() {
-  for t in "$@"; do
-    [ -f "$t/prisma/schema.prisma" ] || continue
-    export DATABASE_URL="postgresql://test:test@127.0.0.1:55432/$(basename "$t")"
-    if (cd "$t" && prisma generate && prisma migrate deploy) >"$LOGS/$(basename "$t")" 2>&1; then run "$t"
-    else touch "$LOGS/$(basename "$t").failed"; fi
-  done
+run() {
+  cd "$1"
+  if [ -f prisma/schema.prisma ]; then
+    export DATABASE_URL="postgresql://test:test@127.0.0.1:55432/$(basename "$1")"
+    prisma generate && prisma migrate deploy
+  fi
+  vitest run
 }
 
-with_database "$@" &
-for t in "$@"; do [ -f "$t/prisma/schema.prisma" ] || run "$t" & done
+for t in "$@"; do
+  (set -e; run "$t") >"$LOGS/$(basename "$t")" 2>&1 || touch "$LOGS/$(basename "$t").failed" &
+done
 wait
 
 FAILED=""
