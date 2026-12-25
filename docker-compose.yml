@@ -8,7 +8,9 @@ volumes:
   pgdata-complaints:
   pgdata-admin:
   pgdata-notifications:
+  pgdata-media:
   redisdata:
+  storagedata:
 
 x-service: &service
   restart: unless-stopped
@@ -117,6 +119,27 @@ services:
     networks:
       - civicpulse_net
 
+  postgres-media:
+    image: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: media_db
+      POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-civicpulse_secret}
+    ports:
+      - "127.0.0.1:5437:5432"
+    volumes:
+      - pgdata-media:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+      timeout: 5s
+      retries: 5
+    networks:
+      - civicpulse_net
+
   redis:
     image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
     restart: unless-stopped
@@ -127,6 +150,31 @@ services:
       - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+      timeout: 5s
+      retries: 5
+    networks:
+      - civicpulse_net
+
+  # Holds the photos. In production, any S3-compatible service can take its place
+  storage:
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    restart: unless-stopped
+    environment:
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_HEALTH: /health
+      VGW_QUIET: "true"
+      ROOT_ACCESS_KEY: ${S3_ACCESS_KEY:-civicpulse}
+      ROOT_SECRET_KEY: ${S3_SECRET_KEY:?is missing. Run scripts/setup.sh first}
+    ports:
+      - "127.0.0.1:9000:7070"
+    volumes:
+      - storagedata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:7070/health"]
       interval: 10s
       start_period: 30s
       start_interval: 1s
@@ -199,6 +247,7 @@ services:
     environment:
       <<: *env
       DATABASE_URL: *complaint-db
+      MEDIA_SERVICE_URL: http://media-service:3005
     depends_on:
       redis:
         condition: service_healthy
@@ -287,19 +336,63 @@ services:
     environment:
       RUN_MODE: worker
 
-  media-service:
-    <<: *service
-    build:
+  media-migrate:
+    <<: *migrate
+    build: &media-build
       context: .
       dockerfile: infra/docker/service.Dockerfile
       args:
         SERVICE: media-service
         PORT: 3005
     environment:
+      DATABASE_URL: &media-db postgresql://${POSTGRES_USER:-civicpulse}:${POSTGRES_PASSWORD:-civicpulse_secret}@postgres-media:5432/media_db
+    depends_on:
+      postgres-media:
+        condition: service_healthy
+
+  # Makes the bucket, and lets the web app upload to it
+  storage-setup:
+    build: *media-build
+    command: ["node", "dist/scripts/prepare-bucket.js"]
+    healthcheck:
+      disable: true
+    environment: &media-env
       <<: *env
+      DATABASE_URL: *media-db
+      COMPLAINT_SERVICE_URL: http://complaint-service:3002
+      # The first address is for our containers, the second for browsers
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://storage:7070}
+      S3_PUBLIC_URL: &storage-url ${S3_PUBLIC_URL:-http://localhost:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-civicpulse-media}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-civicpulse}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?is missing. Run scripts/setup.sh first}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+    depends_on:
+      storage:
+        condition: service_healthy
+    networks:
+      - civicpulse_net
+
+  media-service:
+    <<: *service
+    build: *media-build
+    environment: *media-env
     depends_on:
       redis:
         condition: service_healthy
+      media-migrate:
+        condition: service_completed_successfully
+      storage-setup:
+        condition: service_completed_successfully
+
+  media-worker:
+    extends: media-service
+    image: ${COMPOSE_PROJECT_NAME}-media-service
+    build: !reset null
+    pull_policy: never
+    environment:
+      RUN_MODE: worker
 
   gateway:
     <<: *service
@@ -341,6 +434,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
+    environment:
+      S3_PUBLIC_URL: *storage-url
     ports:
       - "127.0.0.1:5173:5173"
     depends_on:

@@ -12,6 +12,20 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test"]
       interval: 1s
       retries: 30
+  storage:
+    image: versity/versitygw:v1.12.0
+    environment:
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_HEALTH: /health
+      ROOT_ACCESS_KEY: test
+      ROOT_SECRET_KEY: test-storage-secret
+    ports: ["127.0.0.1:59000:7070"]
+    tmpfs: /data
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:7070/health"]
+      interval: 1s
+      retries: 30
   redis:
     image: redis:7-alpine
     ports: ["127.0.0.1:56379:6379"]

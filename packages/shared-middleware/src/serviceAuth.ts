@@ -2,7 +2,7 @@ import type { RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { AppError } from "./AppError";
 
-export type ServiceName = "gateway" | "admin-service";
+export type ServiceName = "gateway" | "admin-service" | "complaint-service" | "media-service";
 
 const AUDIENCE = "civicpulse-internal";
 

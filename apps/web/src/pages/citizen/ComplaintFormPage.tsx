@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -5,6 +6,8 @@ import { useNavigate } from 'react-router-dom';
 import { MapPin } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useCreateComplaint } from '@/hooks/useComplaints';
+import { usePhotos } from '@/hooks/usePhotos';
+import { PhotoPicker } from '@/components/complaints/PhotoPicker';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -40,6 +43,10 @@ const priorityOptions = [
 export function ComplaintFormPage() {
   const navigate = useNavigate();
   const { mutateAsync: createComplaint, isPending } = useCreateComplaint();
+  const { photos, error: photoError, add, remove, uploadAll } = usePhotos();
+  /** Set once the complaint exists. From then on only the photos are left to do. */
+  const [savedId, setSavedId] = useState<string>();
+  const [uploading, setUploading] = useState(false);
 
   const {
     register,
@@ -53,20 +60,31 @@ export function ComplaintFormPage() {
     defaultValues: { priority: 'MEDIUM' },
   });
 
+  const uploadPhotos = async (complaintId: string) => {
+    setUploading(true);
+    const complete = await uploadAll(complaintId);
+    setUploading(false);
+    if (complete) void navigate(`/complaints/${complaintId}`);
+  };
+
   const onSubmit = async (values: FormValues) => {
+    if (savedId) return uploadPhotos(savedId);
+    let complaintId: string;
     try {
-      const complaint = await createComplaint({
+      ({ id: complaintId } = await createComplaint({
         category: values.category as ComplaintCategory,
         description: values.description,
         lat: values.lat,
         lng: values.lng,
         priority: values.priority as Priority | undefined,
-      });
-      toast.success('Complaint submitted successfully.');
-      void navigate(`/complaints/${complaint.id}`);
+      }));
     } catch {
       setError('root', { message: 'Failed to submit complaint. Please try again.' });
+      return;
     }
+    toast.success('Complaint submitted successfully.');
+    setSavedId(complaintId);
+    await uploadPhotos(complaintId);
   };
 
   const useCurrentLocation = () => {
@@ -178,12 +196,37 @@ export function ComplaintFormPage() {
             )}
           />
 
+          <PhotoPicker
+            photos={photos}
+            error={photoError}
+            locked={isPending || !!savedId}
+            onAdd={add}
+            onRemove={remove}
+          />
+
+          {savedId && !uploading && (
+            <div role="alert" className="rounded-lg bg-danger-50 px-4 py-3 text-sm text-danger-700">
+              Your complaint is saved, but not every photo was uploaded.
+            </div>
+          )}
+
           <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="outline" onClick={() => navigate(-1)}>
-              Cancel
-            </Button>
-            <Button id="complaint-submit-btn" type="submit" loading={isPending}>
-              Submit Complaint
+            {savedId ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={uploading}
+                onClick={() => navigate(`/complaints/${savedId}`)}
+              >
+                Continue without them
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+                Cancel
+              </Button>
+            )}
+            <Button id="complaint-submit-btn" type="submit" loading={isPending || uploading}>
+              {savedId ? 'Try photos again' : 'Submit Complaint'}
             </Button>
           </div>
         </form>

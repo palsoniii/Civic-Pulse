@@ -8,7 +8,7 @@ export PATH="$ROOT/node_modules/.bin:$PATH"
 
 if [ $# -eq 0 ]; then
   set -- packages/shared-middleware packages/shared-redis apps/gateway apps/web \
-    apps/user-service apps/complaint-service apps/admin-service apps/notification-service
+    apps/user-service apps/complaint-service apps/admin-service apps/notification-service apps/media-service
 fi
 
 docker compose -f docker-compose.test.yml up -d --wait

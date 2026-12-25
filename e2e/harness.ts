@@ -1,8 +1,9 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import jwt from "jsonwebtoken";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -12,8 +13,9 @@ const JWT_SECRET = "e2e-jwt-secret-e2e-jwt-secret";
 const DATABASES: Record<string, string> = {
     "user-service": "e2e_users", "complaint-service": "e2e_complaints",
     "admin-service": "e2e_admin", "notification-service": "e2e_notifications",
+    "media-service": "e2e_media",
 };
-const SERVICES = [...Object.keys(DATABASES), "media-service", "gateway"];
+const SERVICES = [...Object.keys(DATABASES), "gateway"];
 
 export const databaseUrl = (service: string): string => `${PG}/${DATABASES[service]}`;
 export const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -76,9 +78,40 @@ export class MailServer {
     stop(): void { this.server.close(); }
 }
 
+/** Stands between the services and storage, so a test can take storage away or let it hang. */
+class StorageProxy {
+    port = 0;
+    mode: "up" | "down" | "hanging" = "up";
+    /** Connections that got no answer */
+    waiting = 0;
+    private readonly sockets = new Set<net.Socket>();
+    private readonly server = net.createServer((socket) => {
+        this.sockets.add(socket);
+        socket.on("error", () => undefined).on("close", () => this.sockets.delete(socket));
+        if (this.mode === "down") { socket.destroy(); return; }
+        if (this.mode === "hanging") { this.waiting += 1; return; }
+        const storage = net.connect(59_000, "127.0.0.1").on("error", () => socket.destroy()).on("close", () => socket.destroy());
+        socket.on("close", () => storage.destroy());
+        socket.pipe(storage).pipe(socket);
+    });
+
+    async start(): Promise<void> {
+        await new Promise<void>((resolve) => { this.server.listen(0, "127.0.0.1", resolve); });
+        this.port = (this.server.address() as AddressInfo).port;
+    }
+    /** Also ends connections that are open now */
+    set(mode: StorageProxy["mode"]): void {
+        this.mode = mode;
+        this.waiting = 0;
+        for (const socket of this.sockets) socket.destroy();
+    }
+    stop(): void { this.set("down"); this.server.close(); }
+}
+
 /** All services as real processes, API and workers apart, any number of each. A load balancer that follows /readyz spreads requests over the APIs. */
 export class Stack {
     readonly mail = new MailServer();
+    readonly storage = new StorageProxy();
     instances: Instance[] = [];
     private readonly balancers: Record<string, string> = {};
     private readonly servers: http.Server[] = [];
@@ -97,8 +130,13 @@ export class Stack {
             await prisma("migrate", "reset", "--force", "--skip-seed", "--skip-generate");
         }));
         execFileSync("docker", ["exec", "civicpulse-test-redis-1", "redis-cli", "-n", "9", "FLUSHDB"]);
-        await this.mail.start();
         for (const service of SERVICES) this.balancers[service] = await this.balance(service);
+        await this.mail.start();
+        await this.storage.start();
+        // Not the Sync version: the storage proxy runs in this process
+        await promisify(execFile)(process.execPath, ["dist/scripts/prepare-bucket.js"], {
+            cwd: path.join(ROOT, "apps/media-service"), env: { ...process.env, ...this.env("media-service") },
+        });
         this.poll = setInterval(() => { for (const i of this.instances) void this.check(i); }, 100);
         await Promise.all(SERVICES.flatMap((service) => Array.from({ length: copies }, () => [
             this.launch(service, "api"),
@@ -129,18 +167,24 @@ export class Stack {
         return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     }
 
+    private env(service: string): Record<string, string> {
+        const storage = `http://127.0.0.1:${this.storage.port}`;
+        return {
+            NODE_ENV: "production", LOG_LEVEL: "info",
+            ...(DATABASES[service] ? { DATABASE_URL: databaseUrl(service) } : {}),
+            REDIS_URL, JWT_SECRET, INTERNAL_AUTH_SECRET: "e2e-internal-secret-e2e-internal-secret", TRUST_PROXY: "1",
+            ...Object.fromEntries(Object.entries(this.balancers).map(([name, url]) => [`${name.toUpperCase().replace("-", "_")}_URL`, url])),
+            S3_ENDPOINT: storage, S3_PUBLIC_URL: storage, S3_BUCKET: "media-e2e", S3_ACCESS_KEY: "test", S3_SECRET_KEY: "test-storage-secret",
+            SMTP_HOST: "127.0.0.1", SMTP_PORT: String(this.mail.port), SMTP_USER: "u", SMTP_PASS: "p",
+        };
+    }
+
     async launch(service: string, mode: Mode): Promise<Instance> {
         const port = await freePort();
         const child = spawn(process.execPath, ["dist/server.js"], {
             cwd: path.join(ROOT, "apps", service),
             env: {
-                PATH: process.env.PATH, PORT: String(port), NODE_ENV: "production", LOG_LEVEL: "info",
-                ...(DATABASES[service] ? { DATABASE_URL: databaseUrl(service) } : {}),
-                REDIS_URL, JWT_SECRET, INTERNAL_AUTH_SECRET: "e2e-internal-secret-e2e-internal-secret", TRUST_PROXY: "1",
-                USER_SERVICE_URL: this.balancers["user-service"], COMPLAINT_SERVICE_URL: this.balancers["complaint-service"],
-                ADMIN_SERVICE_URL: this.balancers["admin-service"], NOTIFICATION_SERVICE_URL: this.balancers["notification-service"],
-                MEDIA_SERVICE_URL: this.balancers["media-service"],
-                SMTP_HOST: "127.0.0.1", SMTP_PORT: String(this.mail.port), SMTP_USER: "u", SMTP_PASS: "p",
+                ...this.env(service), PATH: process.env.PATH, PORT: String(port),
                 SHUTDOWN_DRAIN_MS: "500", RUN_MODE: mode,
             },
         });
@@ -173,6 +217,7 @@ export class Stack {
         clearInterval(this.poll);
         for (const server of this.servers) { server.close(); server.closeAllConnections(); }
         this.mail.stop();
+        this.storage.stop();
         return codes;
     }
 

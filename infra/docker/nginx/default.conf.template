@@ -8,6 +8,8 @@ server {
     # A variable makes nginx look the name up again, so a replaced gateway is found without a restart
     resolver ${NGINX_LOCAL_RESOLVERS} valid=5s;
     set $gateway "${GATEWAY_URL}";
+    # Used in security-headers.conf
+    set $storage "${S3_PUBLIC_URL}";
 
     location = /livez {
         access_log off;

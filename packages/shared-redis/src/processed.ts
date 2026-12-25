@@ -28,13 +28,18 @@ export async function processOnce<Tx extends RawQueries>(
 export interface EventHandlerConfig<Tx extends RawQueries> extends Omit<ConsumerConfig, "handler"> {
   db: Database<Tx>;
   effect: (event: AppEvent, tx: Tx) => Promise<void>;
+  /** Runs once the effect is saved, at least once per event. For work outside the database, such as clearing a cache */
+  afterCommit?: (event: AppEvent) => Promise<void>;
 }
 
 /** Consumes a stream, applying each event exactly once to this service's database. */
-export function startEventHandler<Tx extends RawQueries>({ db, effect, ...config }: EventHandlerConfig<Tx>): Worker {
+export function startEventHandler<Tx extends RawQueries>({ db, effect, afterCommit, ...config }: EventHandlerConfig<Tx>): Worker {
   const consumer = startConsumer({
     ...config,
-    handler: (event) => processOnce(db, config.group, event, effect),
+    handler: async (event) => {
+      await processOnce(db, config.group, event, effect);
+      await afterCommit?.(event);
+    },
   });
   const purge = startLoop("processed-events purge", HOUR_MS, async () => {
     await db.$executeRawUnsafe(

@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import Redis from "ioredis";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaClient as AdminDb } from "../apps/admin-service/generated/client";
 import { PrismaClient as ComplaintDb } from "../apps/complaint-service/generated/client";
 import { PrismaClient as NotificationDb } from "../apps/notification-service/generated/client";
 import { PrismaClient as UserDb } from "../apps/user-service/generated/client";
+import { phonePhoto, postForm } from "../test-support/photos";
 import { adminToken, databaseUrl, newComplaint, REDIS_URL, sleep, Stack } from "./harness";
 
 // Two APIs and two workers of every service, for every test in this file.
@@ -38,11 +39,13 @@ describe("who may do what", () => {
     let complaintId: string;
     let notificationId: string;
     let departmentId: string;
+    let uploadId: string;
     const boss = adminToken();
 
     beforeAll(async () => {
         [owner, other] = await Promise.all([stack.signUp(), stack.signUp()]);
         complaintId = (await stack.call("POST", "/complaints", owner.token, newComplaint)).body.id;
+        uploadId = (await stack.call("POST", "/media/uploads", owner.token, { complaintId, contentType: "image/png", size: 9 })).body.id;
         departmentId = (await stack.call("POST", "/admin/departments", boss, { name: `D ${randomUUID()}`, zone: "zone", contactEmail: "a@b.co" })).body.id;
         notificationId = await vi.waitFor(async () => (await stack.call("GET", "/notifications/me", owner.token)).body[0].id as string, { timeout: 20_000, interval: 200 });
     });
@@ -75,7 +78,12 @@ describe("who may do what", () => {
         ["notifications", "GET", "/preferences", () => "/notifications/preferences", [401, 200, 200, 200]],
         ["notifications", "PATCH", "/preferences", () => "/notifications/preferences", [401, 200, 200, 200], () => ({ smsEnabled: false })],
 
-        ["media", "POST", "/*", () => "/media/upload", [401, 501, 501, 501], () => ({})],
+        ["media", "POST", "/uploads", () => "/media/uploads", [401, 201, 403, 403], () => ({ complaintId, contentType: "image/png", size: 9 })],
+        ["media", "GET", "/uploads", () => `/media/uploads?complaintId=${complaintId}`, [401, 200, 200, 200]],
+        ["media", "POST", "/uploads/:id/confirm", () => `/media/uploads/${uploadId}/confirm`, [401, 202, 404, 404], () => ({})],
+        // For other services only, so not even an admin gets through
+        ["media", "POST", "/links", () => "/media/links", [401, 403, 403, 403], () => ({ keys: [] })],
+        ["complaints", "GET", "/:id/owner", () => `/complaints/${complaintId}/owner`, [401, 403, 403, 403]],
         // Last: it ends the sessions used above
         ["users", "POST", "/logout", () => "/users/logout", [401, 200, 200, 200], () => ({})],
     ];
@@ -94,6 +102,7 @@ describe("who may do what", () => {
             complaints: "complaint-service/src/routes/complaint.routes.ts",
             admin: "admin-service/src/routes/admin.routes.ts",
             notifications: "notification-service/src/routes/notification.routes.ts",
+            media: "media-service/src/routes/media.routes.ts",
         };
         const routes = Object.entries(files).flatMap(([service, names]) => names.split(" ").flatMap((name) => {
             const source = readFileSync(path.resolve(__dirname, "../apps", name), "utf8");
@@ -227,7 +236,7 @@ it("recovers by itself when Redis restarts", async () => {
     await expectNothingLostOrRepeated(created);
 }, 120_000);
 
-const DATABASE_SERVICES = ["user-service", "complaint-service", "admin-service", "notification-service"];
+const DATABASE_SERVICES = ["user-service", "complaint-service", "admin-service", "notification-service", "media-service"];
 const inApp = (userId: string) => notifications.notificationLog.count({ where: { userId, channel: "IN_APP" } });
 
 it("accepts complaints with every worker stopped, and delivers their notifications once workers return", async () => {
@@ -287,4 +296,73 @@ it("handles each event once although both workers take part and every event is d
     const consumers = (await redis.xinfo("CONSUMERS", "complaints:events", "notification-group")) as Array<Array<string | number>>;
     const active = consumers.filter((c) => Number(c[c.indexOf("inactive") + 1]) >= 0 && Number(c[c.indexOf("inactive") + 1]) < 5000);
     expect(active).toHaveLength(2);
+});
+
+describe("photos", () => {
+    let citizen: User;
+    let complaintId: string;
+    beforeEach(async () => {
+        citizen = await stack.signUp();
+        complaintId = (await stack.call("POST", "/complaints", citizen.token, newComplaint)).body.id;
+    });
+    afterEach(() => { stack.storage.set("up"); });
+
+    const start = () => stack.call("POST", "/media/uploads", citizen.token, { complaintId, contentType: "image/jpeg", size: 1000 });
+    const confirm = (id: string) => stack.call("POST", `/media/uploads/${id}/confirm`, citizen.token);
+    const photos = async (): Promise<Array<{ mediaUrl: string }>> => (await stack.call("GET", `/complaints/${complaintId}`, citizen.token)).body.mediaRefs;
+    const states = async (): Promise<string[]> =>
+        (await stack.call("GET", `/media/uploads?complaintId=${complaintId}`, citizen.token)).body.map((u: { status: string }) => u.status);
+    const sendPhoto = async (): Promise<string> => {
+        const { body } = await start();
+        expect(await postForm(body, await phonePhoto())).toBeLessThan(300);
+        return body.id;
+    };
+
+    it("go from the browser to the complaint, for everyone who may see it", async () => {
+        expect(await photos()).toEqual([]); // now cached without photos
+        const id = await sendPhoto();
+        const answers = await Promise.all([confirm(id), confirm(id)]);
+        expect(answers.map((r) => r.status)).toEqual([202, 202]);
+        await until(async () => (await photos()).length).toBe(1);
+        await sleep(1000);
+        expect(await photos()).toHaveLength(1);
+
+        const other = await stack.signUp();
+        const [{ mediaUrl }] = (await stack.call("GET", `/complaints/${complaintId}`, other.token)).body.mediaRefs;
+        const photo = Buffer.from(await (await fetch(mediaUrl)).arrayBuffer());
+        expect(photo.subarray(8, 12).toString()).toBe("WEBP");
+        expect(photo.includes("SecretCam")).toBe(false);
+    });
+
+    it("survive a worker that is killed halfway", async () => {
+        const id = await sendPhoto();
+        stack.storage.set("hanging"); // the worker gets stuck reading the file
+        await confirm(id);
+        await until(async () => stack.storage.waiting).toBeGreaterThan(0);
+        for (const victim of stack.only("media-service", "worker")) {
+            victim.process.kill("SIGKILL");
+            await victim.exit;
+            stack.instances = stack.instances.filter((i) => i !== victim);
+        }
+        expect(await states()).toEqual(["PROCESSING"]);
+        stack.storage.set("up");
+        await Promise.all([stack.launch("media-service", "worker"), stack.launch("media-service", "worker")]);
+        await until(async () => (await photos()).length, 30_000).toBe(1);
+        expect(await states()).toEqual(["READY"]);
+    }, 60_000);
+
+    it("wait while storage is down, and never hold up the complaint", async () => {
+        const id = await sendPhoto();
+        stack.storage.set("down");
+        const { body: form } = await start();
+        await expect(postForm(form, Buffer.from("x"))).rejects.toThrow(); // the browser sees this and can try again
+        expect((await stack.call("POST", "/complaints", citizen.token, newComplaint)).status).toBe(201);
+        expect((await confirm(id)).status).toBe(202);
+        await sleep(3000);
+        expect(await states()).toEqual(["PROCESSING"]);
+        expect((await stack.call("GET", `/complaints/${complaintId}`, citizen.token)).status).toBe(200);
+        stack.storage.set("up");
+        await until(async () => (await photos()).length, 30_000).toBe(1);
+        expect(await postForm(form, await phonePhoto())).toBeLessThan(300); // the same form still works
+    }, 60_000);
 });

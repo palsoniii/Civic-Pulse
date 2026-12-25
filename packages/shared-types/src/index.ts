@@ -179,9 +179,16 @@ export interface UserContactPayload {
   phone?: string | null;
 }
 
+/** The browser finished an upload; the photo is ready to be processed. */
+export interface MediaConfirmedPayload {
+  media_id: string;
+  complaint_id: string;
+}
+
 export interface MediaUploadedPayload {
   media_id: string;
   complaint_id: string;
+  /** The key of the photo in storage. A link to it would expire */
   url: string;
   thumbnail_url: string;
 }

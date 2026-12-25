@@ -57,17 +57,22 @@ flowchart LR
     GW -->|"/api/v1/complaints"| CS["complaint-service :3002"]
     GW -->|"/api/v1/admin\nADMIN / SUPERADMIN only"| AS["admin-service :3003"]
     GW -->|"/api/v1/notifications"| NS["notification-service :3004"]
-    GW -->|"/api/v1/media\nstubbed — returns 501"| MS["media-service :3005"]
+    GW -->|"/api/v1/media\npermission to upload, not the file"| MS["media-service :3005"]
 
     US --> PGU[("postgres-users")]
     CS --> PGC[("postgres-complaints")]
     AS --> PGA[("postgres-admin")]
     NS --> PGN[("postgres-notifications")]
+    MS --> PGM[("postgres-media")]
+    CS <-->|"signed calls:\nwho filed it / photo links"| MS
+
+    Client <-->|"photos, with short-lived\nsigned forms and links"| ST[("S3-compatible storage")]
+    MS --> ST
 ```
 
-Each service with background work runs as two containers from one image: an API that answers requests, and a worker (`user-worker`, `complaint-worker`, `admin-worker`, `notification-worker`) that publishes and handles events and sends email. With the workers stopped, people can still file and change complaints; notifications and dashboard updates follow when the workers return.
+Each service with background work runs as two containers from one image: an API that answers requests, and a worker (`user-worker`, `complaint-worker`, `admin-worker`, `notification-worker`, `media-worker`) that publishes and handles events, sends email and processes photos. With the workers stopped, people can still file and change complaints; notifications, dashboard updates and photos follow when the workers return.
 
-Async work is decoupled from the write path via Redis Streams. Every service writes its events to a transactional **outbox** table together with the change itself, so a committed change always has its event. Events are published at least once and take effect once: consumers record each event in the same transaction as its effect. Failed events are retried 8 times over about 20 minutes, then moved to a dead-letter stream, from where they can be replayed.
+Async work is decoupled from the write path via Redis Streams. Every service writes its events to a transactional **outbox** table together with the change itself, so a committed change always has its event. Events are published at least once and take effect once: consumers record each event in the same transaction as its effect. Failed events are retried 8 times over about 20 minutes (photos: 6 times over about 3 minutes), then moved to a dead-letter stream, from where they can be replayed.
 
 ```mermaid
 flowchart LR
@@ -79,7 +84,31 @@ flowchart LR
     CE --> NSc2["notification-worker\n(notification-group)"]
     CE --> ASc["admin-worker\n(admin-projection-group)"]
 
-    ME[("media:events")] -. "media.uploaded\n(no producer yet — media-service is a stub)" .-> CSc["complaint-worker\n(media-link-group)"]
+    MS2["media-worker\n(outbox)"] -->|"media.confirmed\nmedia.uploaded"| ME[("media:events")]
+    ME -->|"media.confirmed"| MSc["media-worker\n(media-process-group)"]
+    ME -->|"media.uploaded"| CSc["complaint-worker\n(media-link-group)"]
+```
+
+**How a photo gets onto a complaint:**
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant M as media-service
+    participant S as Storage
+    participant W as media-worker
+    participant C as complaint-service
+    B->>M: May I add a photo to this complaint?
+    M->>C: Who filed it? (signed call)
+    M-->>B: Signed upload form (10 minutes, one key, one type, 10 MB)
+    B->>S: The file
+    B->>M: Uploaded
+    M-->>W: media.confirmed
+    W->>S: Reads the original, saves a new image without metadata
+    W-->>C: media.uploaded (object keys)
+    B->>C: Show the complaint
+    C->>M: Links for these keys (signed call)
+    C-->>B: Complaint with links that expire
 ```
 
 **Key design decisions:**
@@ -92,6 +121,7 @@ flowchart LR
 | [Retries and dead letters](docs/adr/0003-event-retries.md) | A failed event is not lost, and a repeated one changes nothing |
 | [API and workers can run apart](docs/adr/0004-api-worker-split.md), and [do so in Docker](docs/adr/0005-worker-containers.md) | A new version can take traffic before it handles events, and either half can stop without stopping the other |
 | Redis-backed JWT ID revocation + single-use, hashed refresh tokens | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
+| [Photos go straight to private storage](docs/adr/0006-photo-uploads.md) and are always re-encoded | Large files stay out of the gateway, and nobody sees the GPS position a phone puts into a photo |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
 ## Database Design
@@ -168,8 +198,8 @@ erDiagram
     MEDIA_REF {
         string id PK
         string complaintId FK
-        string mediaUrl
-        string thumbnailUrl
+        string mediaUrl "object key, not a link"
+        string thumbnailUrl "object key, not a link"
         string mediaType
     }
     OUTBOX {
@@ -261,14 +291,35 @@ erDiagram
 ```
 </details>
 
+<details>
+<summary><strong>media-service</strong> — photo uploads</summary>
+
+```mermaid
+erDiagram
+    UPLOAD {
+        string id PK "the object keys follow from it"
+        string complaintId "complaint-service Complaint.id — no FK"
+        string ownerId "user-service User.id — no FK"
+        string status "PENDING | PROCESSING | READY | FAILED"
+        string error "shown to the owner"
+        datetime createdAt
+        boolean originalDeleted
+    }
+```
+
+It also has an `Outbox` table like the ones above.
+</details>
+
 ## Features
 
 - **Auth** — register/login/refresh/logout, bcrypt password hashing, JWT access tokens with Redis-backed revocation, HTTP-only rotating refresh-token cookies, role-based access (`CITIZEN`, `ADMIN`, `SUPERADMIN`)
 - **Complaints** — creation with geolocation, category, and priority; filtered/paginated listing; per-user history; state-machine-guarded status transitions; Redis-cached reads that show a change at once
 - **Admin** — creating and listing departments; assigning open complaints, or moving them to another department; dashboard summary; SLA violations, counted from the first assignment
 - **Notifications** — event-driven consumption of `user:events` and `complaints:events`, in-app notification log, email via `nodemailer` with retries (Ethereal test accounts outside production), SMS as a console stub, per-user preference management
-- **Media** — service scaffolded with health checks; upload routes not yet implemented (see [Known Limitations](#known-limitations))
+- **Photos** — up to 5 per complaint (JPEG, PNG or WebP, 10 MB each), added by the person who files it, with previews, progress and retry. Every photo is re-encoded, which removes GPS position and camera details. The original is never shown and is deleted after 30 minutes. If a photo fails, the complaint is still saved
 - **Frontend** — React + Vite SPA covering citizen and admin flows: login/register, complaint list/detail/form, admin dashboard, SLA violations view
+
+![A complaint with two photos. The data is made up.](docs/images/complaint-photos.jpg)
 
 ## Tech Stack
 
@@ -278,6 +329,7 @@ erDiagram
 | Backend | Node.js 24, Express 4, TypeScript, Zod |
 | Data | PostgreSQL 15, Prisma 5 |
 | Messaging / Cache | Redis 7, Redis Streams, ioredis |
+| Photos | Any S3-compatible storage (Versity Gateway locally), AWS SDK, sharp |
 | Auth | jsonwebtoken, bcrypt |
 | Infra | Docker, Docker Compose, nginx, Adminer |
 | Monorepo | npm workspaces + Turborepo |
@@ -291,7 +343,7 @@ apps/
   complaint-service/     Complaint lifecycle, status history, outbox
   admin-service/         Departments, assignment, dashboard, SLA detection
   notification-service/  Notification logs, preferences, stream consumers
-  media-service/         Health checks only — routes stubbed
+  media-service/         Photo uploads, processing, links
   web/                   Vite + React frontend
 
 packages/
@@ -303,7 +355,7 @@ e2e/                     Two of every service, tested together
 infra/docker/            One Dockerfile for all services, one for web
 scripts/                 Setup, tests, seed data
 docs/                    Audit report and decision records
-docker-compose.yml       Full stack (Postgres x4, Redis, Adminer, all services)
+docker-compose.yml       Full stack (Postgres x5, Redis, storage, Adminer, all services)
 docker-compose.dev.yml   The same, running your working copy
 ```
 
@@ -323,13 +375,14 @@ scripts/setup.sh
 docker compose up -d --build --wait
 ```
 
-`scripts/setup.sh` writes `.env` with new random secrets. It never changes a file that exists.
+`scripts/setup.sh` writes `.env` with new random secrets. In files that exist it only adds settings that are missing, so run it again after an update.
 
 | What | Where |
 |---|---|
 | Web app | http://localhost:5173 |
 | API | http://localhost:3000 |
 | Database viewer (Adminer) | http://localhost:8080 |
+| Photo storage (S3 API) | http://localhost:9000 |
 
 Everything listens on your own machine only. If the checkout already has databases from an older version, keep the password they were created with: put it in `.env` as `POSTGRES_PASSWORD`.
 
@@ -349,15 +402,16 @@ Docker Compose reads one file, `.env` in the root ([.env.example](.env.example))
 |---|---|---|
 | gateway | `REDIS_URL`, `JWT_SECRET` (≥16 chars), `INTERNAL_AUTH_SECRET`, `USER_SERVICE_URL`, `COMPLAINT_SERVICE_URL`, `ADMIN_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `MEDIA_SERVICE_URL` | `PORT` defaults `3000`, `ALLOWED_ORIGINS` defaults `http://localhost:5173`, `TRUST_PROXY` defaults `0`, `UPSTREAM_TIMEOUT_MS` defaults `10000` |
 | user-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `JWT_SECRET` (≥16 chars) | `PORT` defaults `3001`, `JWT_EXPIRY` defaults `15m` |
-| complaint-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET` | `PORT` defaults `3002` |
+| complaint-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `MEDIA_SERVICE_URL` | `PORT` defaults `3002` |
 | admin-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `COMPLAINT_SERVICE_URL` | `PORT` defaults `3003` |
 | notification-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET` | `PORT` defaults `3004`. In production set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `FROM_EMAIL` |
-| media-service | `REDIS_URL` | `PORT` defaults `3005` |
+| media-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `COMPLAINT_SERVICE_URL`, `S3_ENDPOINT`, `S3_PUBLIC_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | `PORT` defaults `3005`, `S3_REGION` defaults `us-east-1` |
 
 - `INTERNAL_AUTH_SECRET` (≥32 chars) must be the same in every service that lists it. It signs the short-lived tokens services use to recognise each other.
 - `RUN_MODE` is `api`, `worker` or `both`. Docker Compose sets it for each container. `npm run dev` and the Docker development setup use `both`, so there is one process per service.
 - `SHUTDOWN_DRAIN_MS` (default 2000) and `SHUTDOWN_DEADLINE_MS` (default 15000) control stopping. Give containers longer than the deadline before they are killed.
-- The web image needs only `GATEWAY_URL`. The browser calls `/api` on the web app's own address, so one image works everywhere. `ALLOWED_ORIGINS` is only for web apps on another address.
+- `S3_ENDPOINT` is the storage address for the services, `S3_PUBLIC_URL` the one for browsers. They differ in Docker, and a signed link only works with the address it was signed for. To use another S3-compatible service, set the `S3_` variables in `.env`; the bucket must be private. `storage-setup` creates it with a CORS rule for `ALLOWED_ORIGINS`, and media-service only starts after that worked.
+- The web image needs `GATEWAY_URL`, and `S3_PUBLIC_URL` to allow that one address in its Content-Security-Policy. The browser calls `/api` on the web app's own address, so one image works everywhere. `ALLOWED_ORIGINS` lists where the web app runs: storage accepts uploads from there, and the gateway accepts calls from there if the web app is on another address.
 - `TRUST_PROXY` is the number of reverse proxies in front of the gateway. Too low and everyone behind the proxy shares one rate limit; too high and clients can fake their address.
 
 All services default `LOG_LEVEL=info` and `NODE_ENV=development` if unset.
@@ -371,18 +425,18 @@ npm ci
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 # Or on your machine: databases in Docker, services outside
-docker compose up -d --wait postgres-users postgres-complaints postgres-admin postgres-notifications redis
+docker compose up -d --wait postgres-users postgres-complaints postgres-admin postgres-notifications postgres-media redis storage storage-setup
 npm run dev
 
 # Checks
 npm run build
 npm run lint
-npm test                    # unit and integration tests. Needs Docker: uses its own Postgres and Redis
-npm run test:e2e            # two APIs and two workers of every service: whole flow, permissions, replacing, killing, Redis restart
+npm test                    # unit and integration tests. Needs Docker: uses its own Postgres, Redis and storage
+npm run test:e2e            # two APIs and two workers of every service: whole flow, permissions, replacing, killing, Redis restart, storage down
 npm run test:smoke          # against the running stack
 ```
 
-Services with Prisma schemas (`user-service`, `complaint-service`, `admin-service`, `notification-service`) also expose:
+Services with Prisma schemas (`user-service`, `complaint-service`, `admin-service`, `notification-service`, `media-service`) also expose:
 
 ```bash
 npm run prisma:generate --workspace=<workspace-name>
@@ -394,10 +448,11 @@ npm run db:seed                                      # demo complaints, departme
 ### Updating a running installation
 
 ```bash
+scripts/setup.sh
 docker compose up -d --build --wait
 ```
 
-This runs the new migrations, then replaces the services, with a short gap. To update without a gap, run two stacks side by side as described in [ADR 4](docs/adr/0004-api-worker-split.md).
+This adds new settings to `.env`, runs the new migrations, then replaces the services, with a short gap. To update without a gap, run two stacks side by side as described in [ADR 4](docs/adr/0004-api-worker-split.md).
 
 **Once, for data from before December 2026,** copy existing users and complaints to the services that now keep their own copy. Until then those users get no email, and the dashboard misses older complaints:
 
@@ -419,7 +474,7 @@ No OpenAPI/Swagger generation is currently wired in. Gateway route surface:
 | `*` | `/api/v1/complaints/*` | Authenticated |
 | `*` | `/api/v1/admin/*` | `ADMIN` / `SUPERADMIN` only |
 | `*` | `/api/v1/notifications/*` | Authenticated |
-| `*` | `/api/v1/media/*` | Authenticated (stubbed — returns `501`) |
+| `*` | `/api/v1/media/*` | Authenticated. Only the person who filed a complaint can add photos to it |
 
 Full per-service route lists (individual endpoints for complaint status updates, department CRUD, SLA violation queries, notification preferences, etc.) are documented in each service's route files under `apps/<service>/src/routes`.
 
@@ -432,7 +487,10 @@ Being direct about this rather than leaving it implicit:
 - **Nothing raises an alarm** — there are no metrics. If a worker stops for good, requests keep working and only the missing notifications show it. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
 - **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
-- **`media-service` is scaffolded, not implemented** — health checks work, upload routes return `501`, and the `media:events` stream has a consumer (complaint-service) but no producer yet.
+- **Photos can only be added while filing a complaint** — not to one that exists, and they cannot be removed after that.
+- **A photo link works for up to 15 minutes for anyone who has it**, also after signing out.
+- **Photos were tested with the local storage container only** — not with Oracle Object Storage or another provider ([ADR 6](docs/adr/0006-photo-uploads.md) lists what to check).
+- **Photos are not scanned** for faces, number plates or unwanted content. Only hidden metadata is removed.
 - **SMS notifications are a stub** — `notification-service` logs the outgoing message to the console instead of calling a real provider.
 
 ## License
