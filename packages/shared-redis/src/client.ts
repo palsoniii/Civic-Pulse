@@ -8,14 +8,24 @@ function logErrors(client: Redis): Redis {
   return client;
 }
 
-/** The shared client for requests. It fails fast, so an outage never leaves a request hanging. */
+/**
+ * The shared client for requests. It fails fast, so an outage never leaves a request hanging, and a command
+ * that failed is never sent later: a login refused during an outage must not count against the user afterwards.
+ */
 export function createRedisClient(): Redis {
   if (_client) return _client;
 
   const url = process.env.REDIS_URL;
   if (!url) throw new Error("REDIS_URL environment variable is not set");
 
-  _client = logErrors(new Redis(url, { maxRetriesPerRequest: null, enableReadyCheck: false, commandTimeout: 1000 }));
+  const client = logErrors(new Redis(url, {
+    maxRetriesPerRequest: null, enableReadyCheck: false, commandTimeout: 1000, autoResendUnfulfilledCommands: false,
+    // Its late timeouts mark a dead connection as ready, and ioredis then never reconnects (seen in 5.11.1)
+    disableClientInfo: true,
+  }));
+  // Commands may wait for the first connection, but not for a lost one
+  client.once("ready", () => { client.options.enableOfflineQueue = false; });
+  _client = client;
   _client.on("connect", () => console.info("[shared-redis] Connected to Redis"));
   return _client;
 }
@@ -28,5 +38,7 @@ export function closeRedis(): void {
 
 /** A connection of its own for blocking reads: they hold the socket and last longer than a request may take. */
 export function createBlockingClient(): Redis {
-  return logErrors(createRedisClient().duplicate({ commandTimeout: undefined }));
+  return logErrors(createRedisClient().duplicate({
+    commandTimeout: undefined, enableOfflineQueue: true, autoResendUnfulfilledCommands: true,
+  }));
 }
