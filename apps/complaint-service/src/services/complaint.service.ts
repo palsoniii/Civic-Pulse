@@ -132,6 +132,10 @@ export async function getComplaintById(id: string) {
     });
 }
 
+export async function getReporterId(id: string): Promise<string | undefined> {
+    return (await prisma.complaint.findUnique({ where: { id }, select: { reporterId: true } }))?.reporterId;
+}
+
 // ─────────────────────────────────────────────
 // changeStatus
 // ─────────────────────────────────────────────

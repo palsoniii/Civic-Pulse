@@ -6,12 +6,16 @@ import {
     getMyComplaintsHandler,
     getComplaintByIdHandler,
     changeStatusHandler,
+    getOwnerHandler,
 } from "../controllers/complaint.controller";
 import { getHistoryHandler } from "../controllers/history.controller";
 
 const router = Router();
 
-// All complaint routes require a signed service token
+// media-service asks who may add photos
+router.get("/:id/owner", requireService("media-service"), getOwnerHandler);
+
+// All other complaint routes require a signed service token
 router.use(requireService("gateway", "admin-service"));
 
 // ── List / Create ──────────────────────────────────────────────────────────

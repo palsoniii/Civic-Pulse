@@ -12,9 +12,11 @@ import {
     listComplaints,
     getMyComplaints,
     getComplaintById,
+    getReporterId,
     changeStatus,
 } from "../services/complaint.service";
 import { cached, invalidateComplaints } from "../cache/complaint.cache";
+import { withPhotoLinks } from "../services/photo.service";
 import { forViewer } from "../services/visibility.service";
 
 // ─────────────────────────────────────────────
@@ -110,7 +112,28 @@ export async function getComplaintByIdHandler(
             return next(new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND"));
         }
 
-        res.status(200).json(forViewer(complaint, getViewer(req)));
+        res.status(200).json(forViewer(await withPhotoLinks(complaint), getViewer(req)));
+    } catch (err) {
+        next(err);
+    }
+}
+
+// ─────────────────────────────────────────────
+// GET /api/v1/complaints/:id/owner (media-service only)
+// ─────────────────────────────────────────────
+
+export async function getOwnerHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> {
+    try {
+        const { id } = IdParamsSchema.parse(req.params);
+        const reporterId = await getReporterId(id);
+        if (!reporterId) {
+            return next(new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND"));
+        }
+        res.status(200).json({ reporterId });
     } catch (err) {
         next(err);
     }
@@ -137,7 +160,7 @@ export async function changeStatusHandler(
         }
 
         await invalidateComplaints();
-        res.status(200).json(updated);
+        res.status(200).json(await withPhotoLinks(updated));
     } catch (err) {
         next(err);
     }
