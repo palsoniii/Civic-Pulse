@@ -5,12 +5,14 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 const user = { id: "u1", email: "a@b.co", role: "CITIZEN" as const };
 let refreshes = 0;
 let refreshStatus = 200;
+let alreadyUsed = 0; // how many refreshes to refuse because another page load used the token first
 let validToken = "new";
 const server = http.createServer((req, res) => {
   const reply = (status: number, body: unknown) =>
     res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   if (req.url!.endsWith("/users/refresh")) {
     refreshes += 1;
+    if (alreadyUsed-- > 0) { reply(401, { code: 'TOKEN_ROTATED' }); return; }
     setTimeout(() => reply(refreshStatus, refreshStatus === 200 ? { accessToken: "new", user } : { code: "X" }), 20);
     return;
   }
@@ -31,7 +33,7 @@ beforeAll(async () => {
   vi.stubGlobal("window", { location, localStorage });
 });
 afterAll(() => { server.close(); });
-beforeEach(() => { vi.resetModules(); storage.clear(); location.href = ""; refreshes = 0; refreshStatus = 200; validToken = "new"; });
+beforeEach(() => { vi.resetModules(); storage.clear(); location.href = ""; refreshes = 0; refreshStatus = 200; alreadyUsed = 0; validToken = "new"; });
 
 const load = async () => ({
   store: (await import("@/stores/auth.store")).useAuthStore,
@@ -51,6 +53,22 @@ it("restores the session on load, once, however often it is asked", async () => 
   expect(store.getState()).toMatchObject({ user, accessToken: "new", isAuthenticated: true, isRestoring: false });
   expect(refreshes).toBe(1);
   expect(storage.has("civic-auth")).toBe(false);
+});
+
+it("survives a page load that lost the race for the refresh token", async () => {
+  alreadyUsed = 1;
+  const { store, client } = await load();
+  await client.restoreSession();
+  expect(store.getState().isAuthenticated).toBe(true);
+  expect(refreshes).toBe(2);
+});
+
+it("gives up after one retry", async () => {
+  alreadyUsed = 9;
+  const { store, client } = await load();
+  await client.restoreSession();
+  expect(store.getState().isAuthenticated).toBe(false);
+  expect(refreshes).toBe(2);
 });
 
 it("ends up signed out when there is no session to restore", async () => {

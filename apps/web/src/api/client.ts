@@ -27,8 +27,26 @@ let refreshing: Promise<Session> | null = null;
 
 /** Uses the refresh cookie. Callers in this tab share one request; other tabs wait their turn. */
 function refreshSession(): Promise<Session> {
-  const request = async () =>
-    (await axios.post<Session>(`${baseURL}/users/refresh`, {}, { withCredentials: true })).data;
+  const send = async () =>
+    (
+      await axios.post<Session>(`${baseURL}/users/refresh`, {}, {
+        withCredentials: true,
+        // keepalive: if the page is closed or reloaded meanwhile, the browser still stores the new cookie
+        adapter: 'fetch',
+        fetchOptions: { keepalive: true },
+      })
+    ).data;
+
+  const request = async () => {
+    try {
+      return await send();
+    } catch (error) {
+      // Another page load just used this token; its new cookie is about to arrive
+      if (!axios.isAxiosError(error) || error.response?.data?.code !== 'TOKEN_ROTATED') throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return send();
+    }
+  };
 
   refreshing ??= (async () =>
     // Each refresh token works once, so two tabs must not send the same one.

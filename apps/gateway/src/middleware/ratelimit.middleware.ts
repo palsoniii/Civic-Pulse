@@ -64,6 +64,7 @@ export const limitPerUser = rateLimit({
     key: (req) => (req.headers["x-user-id"] as string | undefined) ?? req.ip ?? "unknown",
 });
 
+// shortcut: every IPv6 address counts separately, group them by /64 if abuse shows up
 export const limitPerIp = (route: string, limit: number, windowSec: number): RequestHandler =>
     rateLimit({ limit, windowSec, key: (req) => `${route}-ip:${req.ip}` });
 
