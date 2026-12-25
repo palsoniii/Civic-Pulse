@@ -31,9 +31,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npm run test --workspace=apps/user-service
-      - run: npm run test --workspace=apps/complaint-service
-      - run: npm run test --workspace=packages/shared-types
+      - run: npm test
 
   integration:
     runs-on: ubuntu-latest

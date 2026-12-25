@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc",
     "dev": "node ../../node_modules/typescript/bin/tsc --watch",
-    "lint": "node ../../node_modules/typescript/bin/tsc --noEmit"
+    "lint": "node ../../node_modules/typescript/bin/tsc --noEmit",
+    "test": "../../scripts/test.sh packages/shared-redis"
   },
   "dependencies": {
     "@civicpulse/shared-types": "*",
