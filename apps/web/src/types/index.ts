@@ -44,7 +44,8 @@ export interface AuthResponse {
 
 export interface Complaint {
   id: string;
-  reporterId: string;
+  /** Only present on your own complaints, or for admins */
+  reporterId?: string;
   category: ComplaintCategory;
   description: string;
   lat: number;
@@ -67,7 +68,8 @@ export interface ComplaintHistory {
   complaintId: string;
   fromStatus: ComplaintStatus;
   toStatus: ComplaintStatus;
-  changedBy: string;
+  /** Only present on your own complaints, or for admins */
+  changedBy?: string;
   reason?: string;
   createdAt: string;
 }

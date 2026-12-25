@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireService } from "@civicpulse/shared-middleware";
+import { requireAdmin, requireService } from "@civicpulse/shared-middleware";
 import {
     createComplaintHandler,
     listComplaintsHandler,
@@ -24,7 +24,7 @@ router.get("/my", getMyComplaintsHandler);
 
 // ── Single complaint ───────────────────────────────────────────────────────
 router.get("/:id", getComplaintByIdHandler);
-router.patch("/:id/status", changeStatusHandler);
+router.patch("/:id/status", requireAdmin, changeStatusHandler);
 router.get("/:id/history", getHistoryHandler);
 
 export default router;

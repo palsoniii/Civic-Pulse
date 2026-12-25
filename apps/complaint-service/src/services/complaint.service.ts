@@ -200,14 +200,3 @@ export async function changeStatus(
         return updated;
     });
 }
-
-// ─────────────────────────────────────────────
-// getComplaintHistory
-// ─────────────────────────────────────────────
-
-export async function getComplaintHistory(complaintId: string) {
-    return prisma.statusHistory.findMany({
-        where: { complaintId },
-        orderBy: { changedAt: "asc" },
-    });
-}

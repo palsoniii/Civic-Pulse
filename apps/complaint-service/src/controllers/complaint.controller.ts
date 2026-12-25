@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
-import { AppError } from "@civicpulse/shared-middleware";
+import { AppError, getViewer } from "@civicpulse/shared-middleware";
 import { CreateComplaintSchema } from "@civicpulse/shared-types";
 import { ComplaintStatus, Category } from "@prisma/client";
 import {
@@ -19,6 +19,10 @@ import {
     invalidateDetail,
     invalidateListKeys,
 } from "../cache/complaint.cache";
+import { forViewer } from "../services/visibility.service";
+
+type ComplaintList = Awaited<ReturnType<typeof listComplaints>>;
+type ComplaintDetail = NonNullable<Awaited<ReturnType<typeof getComplaintById>>>;
 
 // ─────────────────────────────────────────────
 // POST /api/v1/complaints
@@ -76,15 +80,14 @@ export async function listComplaintsHandler(
         const limit = Math.min(100, parseInt((req.query["limit"] as string) ?? "20", 10) || 20);
 
         const cacheKey = buildListCacheKey(status, category, page);
-        const cached = await getCachedList(cacheKey);
-        if (cached) {
-            res.status(200).json(cached);
-            return;
+        let result = (await getCachedList(cacheKey)) as ComplaintList | null;
+        if (!result) {
+            result = await listComplaints({ category, status, page, limit });
+            await setCachedList(cacheKey, result);
         }
 
-        const result = await listComplaints({ category, status, page, limit });
-        await setCachedList(cacheKey, result);
-        res.status(200).json(result);
+        const viewer = getViewer(req);
+        res.status(200).json({ ...result, data: result.data.map((complaint) => forViewer(complaint, viewer)) });
     } catch (err) {
         next(err);
     }
@@ -128,19 +131,16 @@ export async function getComplaintByIdHandler(
         const { id } = req.params;
 
         // Cache-first
-        const cached = await getCachedDetail(id);
-        if (cached) {
-            res.status(200).json(cached);
-            return;
-        }
-
-        const complaint = await getComplaintById(id);
+        let complaint = (await getCachedDetail(id)) as ComplaintDetail | null;
         if (!complaint) {
-            return next(new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND"));
+            complaint = await getComplaintById(id);
+            if (!complaint) {
+                return next(new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND"));
+            }
+            await setCachedDetail(id, complaint);
         }
 
-        await setCachedDetail(id, complaint);
-        res.status(200).json(complaint);
+        res.status(200).json(forViewer(complaint, getViewer(req)));
     } catch (err) {
         next(err);
     }

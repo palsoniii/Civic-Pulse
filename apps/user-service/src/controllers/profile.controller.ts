@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
-import { AppError } from "@civicpulse/shared-middleware";
+import { AppError, getViewer } from "@civicpulse/shared-middleware";
 import { getProfile, updateProfile } from "../services/user.service";
 
 const UpdateProfileSchema = z.object({
@@ -21,6 +21,11 @@ const UpdateProfileSchema = z.object({
 export async function getProfileHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
         const { id } = req.params;
+        const viewer = getViewer(req);
+        if (!viewer.isAdmin && viewer.id !== id) {
+            throw new AppError(403, "Forbidden: cannot view another user's profile", "FORBIDDEN");
+        }
+
         const profile = await getProfile(id);
 
         if (!profile) {
