@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction, RequestHandler, ErrorRequestHandler } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { ZodError } from "zod";
 import { Logger } from "winston";
 import { AppError } from "./AppError";
@@ -16,7 +16,7 @@ declare global {
 
 export function requestLogger(logger: Logger): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const traceId = (req.headers["x-trace-id"] as string) ?? uuidv4();
+    const traceId = (req.headers["x-trace-id"] as string) ?? randomUUID();
     req.traceId = traceId;
     res.setHeader("X-Trace-Id", traceId);
 

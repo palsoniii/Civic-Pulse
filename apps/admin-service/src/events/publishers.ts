@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { publishEvent } from "@civicpulse/shared-redis";
 import type { AppEvent, ComplaintAssignedPayload } from "@civicpulse/shared-types";
 
@@ -10,7 +10,7 @@ export interface ComplaintAssignedEventPayload extends ComplaintAssignedPayload 
 
 export function buildEvent(eventType: string, payload: Record<string, unknown>): AppEvent {
     return {
-        event_id: uuidv4(),
+        event_id: randomUUID(),
         event_type: eventType,
         timestamp: new Date().toISOString(),
         service_origin: SERVICE_ORIGIN,

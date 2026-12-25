@@ -1,4 +1,3 @@
-import { v4 as uuid } from "uuid";
 import { prisma } from "../prisma/client";
 import { assertValidTransition } from "./status.service";
 import { buildEvent } from "../events/publishers";

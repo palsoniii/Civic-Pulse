@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { publishEvent } from "@civicpulse/shared-redis";
 import type { AppEvent, UserRegisteredPayload } from "@civicpulse/shared-types";
 
@@ -8,7 +8,7 @@ export async function publishUserRegistered(userId: string, email: string): Prom
     const payload: UserRegisteredPayload = { user_id: userId, email };
 
     const event: AppEvent = {
-        event_id: uuidv4(),
+        event_id: randomUUID(),
         event_type: "user.registered",
         timestamp: new Date().toISOString(),
         service_origin: SERVICE_ORIGIN,

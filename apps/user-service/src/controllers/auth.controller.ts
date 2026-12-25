@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { AppError } from "@civicpulse/shared-middleware";
 import { RegisterUserSchema, LoginSchema } from "@civicpulse/shared-types";
 import { prisma } from "../prisma/client";
@@ -35,7 +35,7 @@ export async function register(req: Request, res: Response, next: NextFunction):
         const passwordHash = await hashPassword(body.password);
         const user = await prisma.user.create({
             data: {
-                id: uuidv4(),
+                id: randomUUID(),
                 email,
                 passwordHash,
                 phone: body.phone,

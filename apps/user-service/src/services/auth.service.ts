@@ -1,7 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
-import { v4 as uuidv4 } from "uuid";
 import { AppError } from "@civicpulse/shared-middleware";
 import { prisma } from "../prisma/client";
 import { createRedisClient } from "@civicpulse/shared-redis";
@@ -86,8 +85,8 @@ export async function issueTokens(
     family?: string,
     db: Prisma.TransactionClient = prisma
 ): Promise<TokenPair> {
-    const jti = uuidv4();
-    const tokenFamily = family ?? uuidv4();
+    const jti = randomUUID();
+    const tokenFamily = family ?? randomUUID();
 
     const accessToken = jwt.sign(
         { sub: user.id, role: user.role, email: user.email, jti },

@@ -1,4 +1,4 @@
-import { v4 as uuid } from "uuid";
+import { randomUUID } from "node:crypto";
 import { publishEvent as _publishEvent } from "@civicpulse/shared-redis";
 import type { AppEvent } from "@civicpulse/shared-types";
 
@@ -12,7 +12,7 @@ export function buildEvent(
     payload: Record<string, unknown>
 ): AppEvent {
     return {
-        event_id: uuid(),
+        event_id: randomUUID(),
         event_type: eventType,
         timestamp: new Date().toISOString(),
         service_origin: SERVICE_ORIGIN,
