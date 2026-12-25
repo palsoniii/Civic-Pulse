@@ -7,8 +7,8 @@ const logger = createLogger("admin-service");
 export function buildApp(): express.Application {
     const app = express();
 
-    app.use(express.json());
     app.use(requestLogger(logger));
+    app.use(express.json());
 
     app.use("/api/v1/admin", adminRoutes);
     app.use(errorHandler);

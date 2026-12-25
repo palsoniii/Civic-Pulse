@@ -22,6 +22,8 @@ model NotificationLog {
   attempts     Int      @default(0)
   // Also the lease of the instance that is sending it
   nextAttemptAt DateTime?
+  // The trace of the event, so that sending the message shows up in it (W3C)
+  traceparent  String?
 
   @@index([userId, sentAt])
   @@index([status, nextAttemptAt])

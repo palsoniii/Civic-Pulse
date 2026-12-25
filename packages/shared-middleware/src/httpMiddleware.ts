@@ -1,41 +1,93 @@
 import { Request, Response, NextFunction, RequestHandler, ErrorRequestHandler } from "express";
 import { randomUUID } from "node:crypto";
+import { context, isSpanContextValid, SpanKind, trace } from "@opentelemetry/api";
 import { ZodError } from "zod";
 import { Logger } from "winston";
 import { AppError } from "./AppError";
+import { createLogger } from "./logger";
+import { requestDuration } from "./metrics";
+import { failSpan, startRequestSpan } from "./tracing";
 
-// Augment Express Request to carry traceId
+const errors = createLogger("http");
+
+// Augment Express Request
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
+      /** Sent back as X-Trace-Id */
       traceId?: string;
+      /** The route for metrics and traces, where Express itself does not know it: the gateway only forwards */
+      routePattern?: string;
     }
   }
 }
 
+const ROUTE_HEADER = "x-route";
+
+/** "/api/v1/complaints/:id". Never the real path: it holds ids, and there is no end to them. */
+function routeOf(req: Request): string {
+  if (req.routePattern) return req.routePattern;
+  const pattern: unknown = req.route?.path;
+  if (typeof pattern !== "string") return "unmatched";
+  // Every router sits at /api/v1/<name>. req.baseUrl has that too, but Express clears it on errors
+  const mount = req.originalUrl.split(/[/?]/, 4).join("/").toLowerCase();
+  return (mount + pattern).replace(/\/$/, "");
+}
+
+/** For the gateway: the service that answered knows the route. Takes the header away from the client's answer. */
+export function takeRoute(req: Request, headers: Record<string, string | string[] | undefined>): void {
+  const route = headers[ROUTE_HEADER];
+  if (typeof route === "string") req.routePattern = route;
+  delete headers[ROUTE_HEADER];
+}
+
+/** Logs, measures and traces every request. Place it first, so that refused requests count as well. */
 export function requestLogger(logger: Logger): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const traceId = (req.headers["x-trace-id"] as string) ?? randomUUID();
-    req.traceId = traceId;
-    res.setHeader("X-Trace-Id", traceId);
+    const startMs = performance.now();
+    const span = startRequestSpan(req.headers, SpanKind.SERVER);
+    const spanContext = span.spanContext();
+    const traceId = isSpanContextValid(spanContext) ? spanContext.traceId : randomUUID();
 
-    const startMs = Date.now();
+    // A client may send an id of its own. It gets that back, and the log line has both
+    const sent = req.headers["x-trace-id"];
+    req.traceId = typeof sent === "string" ? sent : traceId;
+    req.headers["x-trace-id"] = req.traceId;
+    res.setHeader("X-Trace-Id", req.traceId);
 
-    res.on("finish", () => {
+    if (req.headers["x-internal-service"]) {
+      const writeHead = res.writeHead.bind(res) as (...args: unknown[]) => Response;
+      res.writeHead = (...args: unknown[]) => {
+        res.setHeader(ROUTE_HEADER, routeOf(req));
+        return writeHead(...args);
+      };
+    }
+
+    // Not "finish": that never comes when the client gives up on a slow answer
+    res.on("close", () => {
+      const status = res.writableFinished ? res.statusCode : 499;
+      const durationMs = performance.now() - startMs;
+      const route = routeOf(req);
       logger.log({
         level: "info",
         message: "http_request",
         trace_id: traceId,
+        ...(req.traceId === traceId ? {} : { request_id: req.traceId }),
         user_id: req.headers["x-user-id"] ?? null,
         method: req.method,
         path: req.path,
-        status_code: res.statusCode,
-        duration_ms: Date.now() - startMs,
+        status_code: status,
+        duration_ms: Math.round(durationMs),
       });
+      requestDuration.observe({ method: req.method, route, status }, durationMs / 1000);
+      span.updateName(`${req.method} ${route}`);
+      span.setAttributes({ "http.request.method": req.method, "http.route": route, "http.response.status_code": status });
+      if (status >= 500) failSpan(span);
+      span.end();
     });
 
-    next();
+    context.with(trace.setSpan(context.active(), span), next);
   };
 }
 
@@ -84,7 +136,7 @@ export const errorHandler: ErrorRequestHandler = (
 
   // Fallthrough — unhandled error
   // Not the whole object: HTTP client errors carry request headers and bodies
-  console.error("Unhandled error:", err instanceof Error ? err.stack : String(err));
+  errors.error("unhandled_error", { err: err instanceof Error ? err.stack : String(err) });
   res.status(500).json({
     error: "Internal server error",
     code: "INTERNAL_ERROR",

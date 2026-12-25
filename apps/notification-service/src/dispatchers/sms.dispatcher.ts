@@ -1,3 +1,7 @@
+import { createLogger } from "@civicpulse/shared-middleware";
+
+const logger = createLogger("notification-sms");
+
 export async function sendSms(phone: string, message: string): Promise<void> {
-    console.log(`[SMS STUB] ${message.length} characters to a number ending in ${phone.slice(-2)}`);
+    logger.info("sms_stub", { characters: message.length, number_ends_in: phone.slice(-2) });
 }

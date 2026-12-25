@@ -1,4 +1,4 @@
-import { createLogger } from "@civicpulse/shared-middleware";
+import { createLogger, failSpan, SpanKind, withSpan, type Span } from "@civicpulse/shared-middleware";
 import { prisma, type NotificationLog } from "../prisma/client";
 import { sendEmail } from "../dispatchers/email.dispatcher";
 import { sendSms } from "../dispatchers/sms.dispatcher";
@@ -51,10 +51,19 @@ export async function deliverNext(): Promise<boolean> {
         )
         RETURNING *`;
     if (!item) return false;
+    await withSpan(`send ${item.channel}`, {
+        kind: SpanKind.CLIENT,
+        traceparent: item.traceparent,
+        attributes: { "event.type": item.eventType, "event.attempt": item.attempts },
+    }, (span) => deliver(item, span));
+    return true;
+}
 
+async function deliver(item: NotificationLog, span: Span): Promise<void> {
     try {
         await send(item);
     } catch (err) {
+        failSpan(span);
         const giveUp = item.attempts >= MAX_ATTEMPTS || err instanceof NoContactError;
         logger.error("delivery_failed", {
             notification_id: item.id, user_id: item.userId, channel: item.channel,
@@ -68,11 +77,10 @@ export async function deliverNext(): Promise<boolean> {
                 nextAttemptAt: giveUp ? null : new Date(Date.now() + FIRST_RETRY_MS * 2 ** (item.attempts - 1)),
             },
         });
-        return true;
+        return;
     }
     await prisma.notificationLog.update({
         where: { id: item.id },
         data: { status: "SENT", sentAt: new Date(), errorMessage: null, nextAttemptAt: null },
     });
-    return true;
 }

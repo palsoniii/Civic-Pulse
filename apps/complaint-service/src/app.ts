@@ -10,9 +10,9 @@ export function buildApp(): express.Application {
     const app = express();
 
     // ── Core middleware ─────────────────────────────────────────────────────────
+    app.use(requestLogger(logger));
     app.use(express.json());
     app.use(cookieParser());
-    app.use(requestLogger(logger));
 
     // ── Routes (a service token is required inside the router) ────
     app.use("/api/v1/complaints", complaintRoutes);

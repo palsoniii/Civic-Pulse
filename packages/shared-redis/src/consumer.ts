@@ -1,7 +1,11 @@
 import { hostname } from "node:os";
+import { createLogger, failSpan, SpanKind, withSpan } from "@civicpulse/shared-middleware";
 import type { AppEvent } from "@civicpulse/shared-types";
 import { createBlockingClient } from "./client";
+import { handlerDuration, watchConsumer } from "./metrics";
 import { startLoop, type Worker } from "./worker";
+
+const logger = createLogger("shared-redis");
 
 export interface ConsumerConfig {
   stream: string;
@@ -63,10 +67,10 @@ export function startConsumer(config: ConsumerConfig): Worker {
     groupReady = true;
   };
 
-  const deadLetter = async (id: string, fields: string[], attempts: number, reason: string, readable = true): Promise<void> => {
-    console.error(`[shared-redis] ${stream}/${group}: giving up on ${id} after ${attempts} attempt(s): ${reason}`);
+  const deadLetter = async (id: string, fields: string[], attempts: number, reason: string, event?: AppEvent): Promise<void> => {
+    logger.error("event_given_up", { stream, group, id, attempts, err: reason });
     const at = fields.indexOf("data");
-    if (onGiveUp && readable) await onGiveUp(parseEvent(fields));
+    if (event) await onGiveUp?.(event);
     await client
       .multi()
       .xadd(
@@ -78,7 +82,8 @@ export function startConsumer(config: ConsumerConfig): Worker {
       .exec();
   };
 
-  const handle = async (id: string, fields: string[], attempt: number): Promise<void> => {
+  /** `died`: the last attempt ended with its process, so there is nothing left to try */
+  const handle = async (id: string, fields: string[], attempt: number, died = false): Promise<void> => {
     const only = fields.indexOf(REPLAY_FOR);
     if (only !== -1 && fields[only + 1] !== group) {
       await client.xack(stream, group, id);
@@ -88,18 +93,33 @@ export function startConsumer(config: ConsumerConfig): Worker {
     try {
       event = parseEvent(fields);
     } catch (err) {
-      await deadLetter(id, fields, attempt, String(err), false);
+      await deadLetter(id, fields, attempt, String(err));
       return;
     }
-    try {
-      await handler(event);
-    } catch (err) {
-      if (attempt >= maxAttempts) await deadLetter(id, fields, attempt, String(err));
-      // Otherwise not acknowledged: it stays pending until its next retry
-      else console.error(`[shared-redis] ${stream}/${group}: attempt ${attempt} of ${id} failed: ${String(err)}`);
-      return;
-    }
-    await client.xack(stream, group, id);
+    await withSpan(`${event.event_type} ${group}`, {
+      kind: SpanKind.CONSUMER,
+      traceparent: event.traceparent,
+      attributes: {
+        "messaging.system": "redis", "messaging.destination.name": stream,
+        "messaging.consumer.group.name": group, "event.attempt": attempt,
+      },
+    }, async (span) => {
+      const stopTimer = handlerDuration.startTimer({ stream, group });
+      try {
+        if (died) throw new Error("the process stopped while handling it");
+        await handler(event);
+      } catch (err) {
+        failSpan(span);
+        const giveUp = attempt >= maxAttempts;
+        stopTimer({ outcome: giveUp ? "dead" : "retry" });
+        if (giveUp) await deadLetter(id, fields, attempt, String(err), event);
+        // Otherwise not acknowledged: it stays pending until its next retry
+        else logger.error("event_failed", { stream, group, id, attempt, err: String(err) });
+        return;
+      }
+      stopTimer({ outcome: "success" });
+      await client.xack(stream, group, id);
+    });
   };
 
   const retryPending = async (): Promise<void> => {
@@ -116,13 +136,14 @@ export function startConsumer(config: ConsumerConfig): Worker {
         // A failed last attempt is dead-lettered at once, so this one ended with the process dying.
         // More deliveries than we ever make come from the version before the retries: it claimed failed events
         // again and again without handling them, so those get their first real attempt here.
-        if (deliveries === maxAttempts) await deadLetter(id, entry[1], deliveries, "the process stopped while handling it");
+        if (deliveries === maxAttempts) await handle(id, entry[1], deliveries, true);
         else await handle(id, entry[1], deliveries + 1);
       }
       from = `(${page[page.length - 1][0]}`;
     }
   };
 
+  watchConsumer(stream, group, deadLetterStream(stream));
   const loop = startLoop(`shared-redis ${stream}/${group}`, 1000, async () => {
     try {
       if (!groupReady) await createGroup();

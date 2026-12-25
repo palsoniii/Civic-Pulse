@@ -5,7 +5,6 @@ import cookieParser from "cookie-parser";
 import { requestLogger, errorHandler, AppError } from "@civicpulse/shared-middleware";
 import { createLogger } from "@civicpulse/shared-middleware";
 import { env } from "./config/env";
-import { traceIdMiddleware } from "./middleware/traceId.middleware";
 import { stripTrustedHeaders } from "./middleware/stripTrustedHeaders.middleware";
 import usersRouter from "./routes/users.routes";
 import complaintsRouter from "./routes/complaints.routes";
@@ -20,8 +19,9 @@ export function buildApp(): express.Application {
 
     // Rate limits use req.ip. Trusting more proxies than exist lets clients fake their address.
     app.set("trust proxy", env.TRUST_PROXY);
-    app.use(helmet());
     app.use(stripTrustedHeaders);
+    app.use(requestLogger(logger));
+    app.use(helmet());
 
     // ── CORS ─────────────────────────────────────────────────────────────────────
     const allowedOrigins = env.ALLOWED_ORIGINS.split(",").map((o) => o.trim());
@@ -45,15 +45,18 @@ export function buildApp(): express.Application {
     // ── Core middleware ───────────────────────────────────────────────────────────
     app.use(express.json());
     app.use(cookieParser());
-    app.use(traceIdMiddleware);
-    app.use(requestLogger(logger));
 
     // ── Route groups ──────────────────────────────────────────────────────────────
-    app.use("/api/v1/users", usersRouter);
-    app.use("/api/v1/complaints", complaintsRouter);
-    app.use("/api/v1/admin", adminRouter);
-    app.use("/api/v1/notifications", notificationsRouter);
-    app.use("/api/v1/media", mediaRouter);
+    const routers = {
+        users: usersRouter, complaints: complaintsRouter, admin: adminRouter,
+        notifications: notificationsRouter, media: mediaRouter,
+    };
+    for (const [name, router] of Object.entries(routers)) {
+        app.use(`/api/v1/${name}`, (req, _res, next) => {
+            req.routePattern = `/api/v1/${name}`; // until the service answers with the exact one
+            next();
+        }, router);
+    }
 
     // ── Global error handler ──────────────────────────────────────────────────────
     app.use(errorHandler);

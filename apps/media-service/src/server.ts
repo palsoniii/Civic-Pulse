@@ -1,10 +1,11 @@
 import { env } from "./config/env"; // first: exits on invalid settings
 import { runService } from "@civicpulse/shared-middleware";
-import { closeRedis, createRedisClient } from "@civicpulse/shared-redis";
+import { closeRedis, createRedisClient, watchOutbox } from "@civicpulse/shared-redis";
 import { buildApp } from "./app";
 import { prisma } from "./prisma/client";
 import { startWorkers } from "./workers";
 
+watchOutbox(prisma, "media:events");
 runService({
     name: "media-service",
     port: Number(env.PORT),

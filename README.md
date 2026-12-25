@@ -111,6 +111,15 @@ sequenceDiagram
     C-->>B: Complaint with links that expire
 ```
 
+**Watching it:** every API and worker counts and times what it does, and passes a trace on, also through the outbox and Redis. That part is optional and off by default.
+
+```mermaid
+flowchart LR
+    APP["5 APIs + gateway\n5 workers"] -->|"traces, in the background"| J["Jaeger :16686"]
+    P["Prometheus :9090\nmetrics and alert rules"] -->|"reads port 9464,\nnot reachable from outside"| APP
+    G["Grafana :3001\ntwo dashboards"] --> P
+```
+
 **Key design decisions:**
 
 | Decision | Why |
@@ -122,6 +131,7 @@ sequenceDiagram
 | [API and workers can run apart](docs/adr/0004-api-worker-split.md), and [do so in Docker](docs/adr/0005-worker-containers.md) | A new version can take traffic before it handles events, and either half can stop without stopping the other |
 | Redis-backed JWT ID revocation + single-use, hashed refresh tokens | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
 | [Photos go straight to private storage](docs/adr/0006-photo-uploads.md) and are always re-encoded | Large files stay out of the gateway, and nobody sees the GPS position a phone puts into a photo |
+| [Metrics and traces are written by hand](docs/adr/0007-observability.md) | Automatic ones would record ids, links and email addresses |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
 ## Database Design
@@ -318,6 +328,7 @@ It also has an `Outbox` table like the ones above.
 - **Notifications** — event-driven consumption of `user:events` and `complaints:events`, in-app notification log, email via `nodemailer` with retries (Ethereal test accounts outside production), SMS as a console stub, per-user preference management
 - **Photos** — up to 5 per complaint (JPEG, PNG or WebP, 10 MB each), added by the person who files it, with previews, progress and retry. Every photo is re-encoded, which removes GPS position and camera details. The original is never shown and is deleted after 30 minutes. If a photo fails, the complaint is still saved
 - **Frontend** — React + Vite SPA covering citizen and admin flows: login/register, complaint list/detail/form, admin dashboard, SLA violations view
+- **Monitoring** (optional) — metrics of every request and event, one trace from a request to the email it causes, two dashboards, five alerts
 
 ![A complaint with two photos. The data is made up.](docs/images/complaint-photos.jpg)
 
@@ -332,6 +343,7 @@ It also has an `Outbox` table like the ones above.
 | Photos | Any S3-compatible storage (Versity Gateway locally), AWS SDK, sharp |
 | Auth | jsonwebtoken, bcrypt |
 | Infra | Docker, Docker Compose, nginx, Adminer |
+| Monitoring (optional) | Prometheus, Grafana, Jaeger, OpenTelemetry |
 | Monorepo | npm workspaces + Turborepo |
 
 ## Repository Structure
@@ -348,11 +360,12 @@ apps/
 
 packages/
   shared-types/          Shared enums, Zod schemas, API/event contracts
-  shared-middleware/     Logging, errors, validation, service tokens, start and shutdown
+  shared-middleware/     Logging, errors, validation, service tokens, metrics, traces, start and shutdown
   shared-redis/          Redis clients, outbox, event consumers
 
 e2e/                     Two of every service, tested together
 infra/docker/            One Dockerfile for all services, one for web
+infra/observability/     Dashboards, alert rules and their tests
 scripts/                 Setup, tests, seed data
 docs/                    Audit report and decision records
 docker-compose.yml       Full stack (Postgres x5, Redis, storage, Adminer, all services)
@@ -384,7 +397,7 @@ docker compose up -d --build --wait
 | Database viewer (Adminer) | http://localhost:8080 |
 | Photo storage (S3 API) | http://localhost:9000 |
 
-Everything listens on your own machine only. If the checkout already has databases from an older version, keep the password they were created with: put it in `.env` as `POSTGRES_PASSWORD`.
+Everything listens on your own machine only, and every container has a memory limit. If the checkout already has databases from an older version, keep the password they were created with: put it in `.env` as `POSTGRES_PASSWORD`.
 
 Accounts you register are citizens. To make one an admin:
 
@@ -393,6 +406,26 @@ docker compose exec postgres-users psql -U civicpulse -d users_db -c "UPDATE \"U
 ```
 
 Then sign in again.
+
+### Dashboards, alerts and traces
+
+Remove the `#` before `COMPOSE_PROFILES=observability` in `.env`, then start again with `docker compose up -d --build --wait`. Use that setting and not `--profile`, which would start the tools without making the services send traces.
+
+| What | Where |
+|---|---|
+| Dashboards (Grafana): traffic, errors, latency by version, and events | http://localhost:3001 |
+| Traces (Jaeger). Search for the `X-Trace-Id` of an answer | http://localhost:16686 |
+| Metrics and alerts (Prometheus) | http://localhost:9090/alerts |
+
+![Overview dashboard: one alert, traffic, errors and response times of two versions, slowest routes, memory](docs/images/overview-dashboard.jpg)
+
+One complaint, from the request to the email. The long bar is the test mail server:
+
+![Trace with six steps: gateway, complaint-service, outbox, admin-service, notification-service, email](docs/images/complaint-trace.jpg)
+
+There are alerts for many failed requests, slow requests, a service that is down, an outbox that is not emptied, and an event that failed for good. They show up in Prometheus and in Grafana. Nobody gets a message yet.
+
+Measured on an Arm laptop with 18 citizens using it at once: everything with monitoring and **two copies of every app container** took 2.0 GB. The highest use of each container, added up, was 2.6 GB. All limits together are 9.4 GB.
 
 ## Environment Variables
 
@@ -410,6 +443,9 @@ Docker Compose reads one file, `.env` in the root ([.env.example](.env.example))
 - `INTERNAL_AUTH_SECRET` (≥32 chars) must be the same in every service that lists it. It signs the short-lived tokens services use to recognise each other.
 - `RUN_MODE` is `api`, `worker` or `both`. Docker Compose sets it for each container. `npm run dev` and the Docker development setup use `both`, so there is one process per service.
 - `SHUTDOWN_DRAIN_MS` (default 2000) and `SHUTDOWN_DEADLINE_MS` (default 15000) control stopping. Give containers longer than the deadline before they are killed.
+- `COMPOSE_PROFILES=observability` starts the monitoring. `TRACE_SAMPLE_RATIO` (0 to 1, default 1) is the share of requests to trace.
+- `APP_VERSION` (default `dev`) is the version that metrics and traces show. Give each version its own when two run side by side.
+- `METRICS_PORT` and `OTEL_EXPORTER_OTLP_ENDPOINT` are set by Docker Compose. Without them a service serves no metrics and sends no traces, but every log line still has a trace id. Never publish the metrics port.
 - `S3_ENDPOINT` is the storage address for the services, `S3_PUBLIC_URL` the one for browsers. They differ in Docker, and a signed link only works with the address it was signed for. To use another S3-compatible service, set the `S3_` variables in `.env`; the bucket must be private. `storage-setup` creates it with a CORS rule for `ALLOWED_ORIGINS`, and media-service only starts after that worked.
 - The web image needs `GATEWAY_URL`, and `S3_PUBLIC_URL` to allow that one address in its Content-Security-Policy. The browser calls `/api` on the web app's own address, so one image works everywhere. `ALLOWED_ORIGINS` lists where the web app runs: storage accepts uploads from there, and the gateway accepts calls from there if the web app is on another address.
 - `TRUST_PROXY` is the number of reverse proxies in front of the gateway. Too low and everyone behind the proxy shares one rate limit; too high and clients can fake their address.
@@ -434,6 +470,8 @@ npm run lint
 npm test                    # unit and integration tests. Needs Docker: uses its own Postgres, Redis and storage
 npm run test:e2e            # two APIs and two workers of every service: whole flow, permissions, replacing, killing, Redis restart, storage down
 npm run test:smoke          # against the running stack
+npm run test:alerts         # the alert rules, with Prometheus's own rule tests. Needs Docker
+npm run test:observability  # against the running stack with monitoring. Leaves one unreadable event in complaints:events:dead
 ```
 
 Services with Prisma schemas (`user-service`, `complaint-service`, `admin-service`, `notification-service`, `media-service`) also expose:
@@ -484,14 +522,16 @@ Being direct about this rather than leaving it implicit:
 
 - **Redis is required** — without it the gateway answers `503`, because it could not check revoked tokens or limit password guessing.
 - **Anyone who knows an email address can block its login** for 15 minutes with ten wrong passwords. Existing sessions keep working.
-- **Nothing raises an alarm** — there are no metrics. If a worker stops for good, requests keep working and only the missing notifications show it. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
+- **Alerts reach nobody by themselves** — they show up in Prometheus and Grafana, and only with monitoring switched on. Sending them needs an Alertmanager and a decision about who gets them. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
+- **Emails that wait or failed are not in the metrics** — the `NotificationLog` table has them, and each failure is in the log. A worker sends one email at a time.
+- **Traces are kept in memory** — the last 5000, until Jaeger restarts. Database queries and storage calls are not in them.
 - **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
 - **Photos can only be added while filing a complaint** — not to one that exists, and they cannot be removed after that.
 - **A photo link works for up to 15 minutes for anyone who has it**, also after signing out.
 - **Photos were tested with the local storage container only** — not with Oracle Object Storage or another provider ([ADR 6](docs/adr/0006-photo-uploads.md) lists what to check).
 - **Photos are not scanned** for faces, number plates or unwanted content. Only hidden metadata is removed.
-- **SMS notifications are a stub** — `notification-service` logs the outgoing message to the console instead of calling a real provider.
+- **SMS notifications are a stub** — `notification-service` logs that it would send a message, without its text, instead of calling a real provider.
 
 ## License
 

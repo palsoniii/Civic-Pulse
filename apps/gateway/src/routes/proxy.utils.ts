@@ -1,5 +1,6 @@
 import { createProxyMiddleware } from "http-proxy-middleware";
-import { signServiceToken } from "@civicpulse/shared-middleware";
+import type { Request } from "express";
+import { signServiceToken, takeRoute } from "@civicpulse/shared-middleware";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "http";
 
 /** Longer than any request should take, shorter than the shutdown deadline. */
@@ -15,11 +16,6 @@ export function createServiceProxy(target: string) {
             proxyReq: (proxyReq: ClientRequest, req: IncomingMessage) => {
                 proxyReq.setHeader("x-internal-service", signServiceToken("gateway"));
 
-                const traceId = req.headers["x-trace-id"];
-                if (traceId) {
-                    proxyReq.setHeader("X-Trace-Id", traceId as string);
-                }
-
                  const requestWithBody = req as IncomingMessage & { body?: unknown };
                  const contentType = req.headers["content-type"];
                  if (
@@ -33,7 +29,8 @@ export function createServiceProxy(target: string) {
                      proxyReq.write(bodyData);
                  }
             },
-            proxyRes: (proxyRes: IncomingMessage) => {
+            proxyRes: (proxyRes: IncomingMessage, req: IncomingMessage) => {
+                takeRoute(req as Request, proxyRes.headers);
                 delete proxyRes.headers["x-powered-by"];
             },
             error: (_error, req, res) => {

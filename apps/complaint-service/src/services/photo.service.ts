@@ -1,4 +1,4 @@
-import { createLogger, signServiceToken } from "@civicpulse/shared-middleware";
+import { createLogger, signServiceToken, traceHeaders } from "@civicpulse/shared-middleware";
 import { env } from "../config/env";
 
 const logger = createLogger("complaint-service:photos");
@@ -19,7 +19,9 @@ export async function withPhotoLinks<T extends { mediaRefs: Photo[] }>(complaint
     try {
         const res = await fetch(`${env.MEDIA_SERVICE_URL}/api/v1/media/links`, {
             method: "POST",
-            headers: { "content-type": "application/json", "x-internal-service": signServiceToken("complaint-service") },
+            headers: {
+                ...traceHeaders(), "content-type": "application/json", "x-internal-service": signServiceToken("complaint-service"),
+            },
             body: JSON.stringify({ keys }),
             signal: AbortSignal.timeout(2000),
         });

@@ -33,6 +33,7 @@ jobs:
       - run: npm run build
       - run: npm run lint
       - run: npm test
+      - run: npm run test:alerts
       # Two of every service: replaced under load, killed, Redis restarted
       - run: npm run test:e2e
 
@@ -42,6 +43,7 @@ jobs:
     timeout-minutes: 25
     env:
       COMPOSE_PARALLEL_LIMIT: 3
+      COMPOSE_PROFILES: observability
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,6 +52,7 @@ jobs:
       - run: scripts/setup.sh
       - run: docker compose up -d --build --wait
       - run: scripts/smoke-test.sh
+      - run: npm run test:observability
       - if: failure()
         run: docker compose logs --no-color --tail 200
       - if: always()

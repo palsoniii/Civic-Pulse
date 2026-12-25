@@ -13,6 +13,8 @@
     "test": "bash ./scripts/test.sh",
     "test:e2e": "bash ./scripts/test-e2e.sh",
     "test:smoke": "bash ./scripts/smoke-test.sh",
+    "test:alerts": "bash ./scripts/test-alerts.sh",
+    "test:observability": "node ./scripts/smoke-observability.mjs",
     "db:seed": "turbo run db:seed"
   },
   "packageManager": "npm@11.21.3",

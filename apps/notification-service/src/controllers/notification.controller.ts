@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { AppError } from "@civicpulse/shared-middleware";
 import { IdParamsSchema } from "@civicpulse/shared-types";
-import { prisma } from "../prisma/client";
+import { prisma, type NotificationLog } from "../prisma/client";
 import { getPreferences, upsertPreferences } from "../services/preference.service";
 
 const UpdatePreferencesSchema = z
@@ -12,6 +12,11 @@ const UpdatePreferencesSchema = z
         pushEnabled: z.boolean().optional(),
     })
     .strict();
+
+/** Tracing is nothing a client needs */
+function forClient({ traceparent: _traceparent, ...log }: NotificationLog): Omit<NotificationLog, "traceparent"> {
+    return log;
+}
 
 function getUserId(req: Request): string {
     const userId = req.headers["x-user-id"] as string | undefined;
@@ -34,7 +39,7 @@ export async function getMyNotificationsHandler(
             take: 50,
         });
 
-        res.status(200).json(data);
+        res.status(200).json(data.map(forClient));
     } catch (error) {
         next(error);
     }
@@ -63,7 +68,7 @@ export async function markNotificationReadHandler(
             data: { read: true },
         });
 
-        res.status(200).json(updated);
+        res.status(200).json(forClient(updated));
     } catch (error) {
         next(error);
     }

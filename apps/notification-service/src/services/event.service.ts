@@ -1,3 +1,4 @@
+import { traceHeaders } from "@civicpulse/shared-middleware";
 import type { AppEvent, StatusChangedPayload, UserContactPayload } from "@civicpulse/shared-types";
 import type { Prisma } from "../prisma/client";
 import { messageFor } from "./messages";
@@ -12,7 +13,7 @@ export async function handleComplaintEvent(event: AppEvent, tx: Prisma.Transacti
 
     const { event_type: eventType } = event;
     const log = { userId, eventType, payload: JSON.stringify(event.payload) };
-    const queued = { ...log, status: "PENDING", nextAttemptAt: new Date() };
+    const queued = { ...log, status: "PENDING", nextAttemptAt: new Date(), ...traceHeaders() };
     const preferences = await getPreferences(userId);
 
     const rows: Prisma.NotificationLogCreateManyInput[] = [{ ...log, channel: "IN_APP", status: "SENT" }];
@@ -46,6 +47,7 @@ export async function handleUserEvent(event: AppEvent, tx: Prisma.TransactionCli
                 payload: JSON.stringify({ user_id: userId }),
                 status: "PENDING",
                 nextAttemptAt: new Date(),
+                ...traceHeaders(),
             },
         });
     }

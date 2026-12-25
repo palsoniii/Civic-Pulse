@@ -1,4 +1,4 @@
-import { AppError, signServiceToken } from "@civicpulse/shared-middleware";
+import { AppError, signServiceToken, traceHeaders } from "@civicpulse/shared-middleware";
 import { enqueueEvent } from "@civicpulse/shared-redis";
 import type { AppEvent, MediaConfirmedPayload, MediaUploadedPayload } from "@civicpulse/shared-types";
 import { env } from "../config/env";
@@ -14,7 +14,7 @@ const KEEP_MS = 30 * 60_000;
 /** Asked at the source: the form uploads right after creating the complaint, before an event could have arrived. */
 async function assertOwner(complaintId: string, userId: string): Promise<void> {
     const res = await fetch(`${env.COMPLAINT_SERVICE_URL}/api/v1/complaints/${complaintId}/owner`, {
-        headers: { "x-internal-service": signServiceToken(SERVICE) },
+        headers: { ...traceHeaders(), "x-internal-service": signServiceToken(SERVICE) },
         signal: AbortSignal.timeout(5000),
     }).catch(() => null);
     if (res?.status === 404) throw new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND");

@@ -1,10 +1,13 @@
 import Redis from "ioredis";
+import { createLogger } from "@civicpulse/shared-middleware";
+
+const logger = createLogger("shared-redis");
 
 let _client: Redis | null = null;
 
 function logErrors(client: Redis): Redis {
   // ioredis reconnects by itself. The message is enough: the full error can carry command arguments.
-  client.on("error", (err: Error) => console.error(`[shared-redis] ${err.message || String(err)}`));
+  client.on("error", (err: Error) => logger.error("redis_error", { err: err.message || String(err) }));
   return client;
 }
 
@@ -26,7 +29,7 @@ export function createRedisClient(): Redis {
   // Commands may wait for the first connection, but not for a lost one
   client.once("ready", () => { client.options.enableOfflineQueue = false; });
   _client = client;
-  _client.on("connect", () => console.info("[shared-redis] Connected to Redis"));
+  _client.on("connect", () => logger.info("redis_connected"));
   return _client;
 }
 

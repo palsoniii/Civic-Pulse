@@ -8,7 +8,7 @@ A failed event was claimed again but never handled again, so its effect was lost
 ## Decision
 - **Exactly one effect.** The marker (`ProcessedEvent`) is written in the same database transaction as the effect.
 - **Retries.** 8 attempts over about 20 minutes, with waits that double. Other events continue in the meantime.
-- **Dead letters.** After that, or if a message cannot be read, it moves to `<stream>:dead`. Someone has to look at it: nothing raises an alarm yet, apart from an error in the log.
+- **Dead letters.** After that, or if a message cannot be read, it moves to `<stream>:dead`. Someone has to look at it: the `NewDeadLetter` alert says when ([ADR 7](0007-observability.md)).
 - **Any order.** Handlers accept a status change that arrives before the complaint itself.
 - **Email and SMS** are queued rows with their own retries, so a mail server that is down never repeats an event.
 
