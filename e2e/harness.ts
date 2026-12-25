@@ -18,10 +18,17 @@ const SERVICES = [...Object.keys(DATABASES), "media-service", "gateway"];
 export const databaseUrl = (service: string): string => `${PG}/${DATABASES[service]}`;
 export const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+/** Below the range systems use for outgoing connections. One of those could take the port before the service does. */
+let nextPort = 21_000;
+
 async function freePort(): Promise<number> {
+    const port = nextPort++;
     const server = net.createServer();
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
-    const { port } = server.address() as AddressInfo;
+    const free = await new Promise<boolean>((resolve) => {
+        server.once("error", () => resolve(false));
+        server.listen(port, () => resolve(true));
+    });
+    if (!free) return freePort();
     await new Promise((resolve) => { server.close(resolve); });
     return port;
 }
