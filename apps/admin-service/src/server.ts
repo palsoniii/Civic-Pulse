@@ -3,7 +3,7 @@ import { createLogger } from "@civicpulse/shared-middleware";
 import { buildApp } from "./app";
 import { env } from "./config/env";
 import { prisma } from "./prisma/client";
-import { startComplaintProjection } from "./events/complaint-projection";
+import { startWorkers } from "./workers";
 
 const logger = createLogger("admin-service");
 
@@ -15,9 +15,7 @@ async function main(): Promise<void> {
         logger.info("Admin service started", { port });
     });
 
-    startComplaintProjection().catch((error) => {
-        logger.error("Failed to start complaint projection", { err: String(error) });
-    });
+    startWorkers();
 
     const shutdown = async (signal: string): Promise<void> => {
         logger.info("Shutting down admin service", { signal });

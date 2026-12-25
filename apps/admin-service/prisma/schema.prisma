@@ -63,6 +63,33 @@ model ComplaintView {
   @@index([status])
 }
 
+// Events waiting to be published. Written in the same transaction as the change they describe.
+model Outbox {
+  id          String    @id @default(uuid())
+  // Order of writing. Events with the same key are published in this order
+  seq         BigInt    @default(autoincrement())
+  key         String
+  eventType   String
+  payload     String
+  published   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  // Partial (only unpublished rows), which Prisma cannot express
+  @@index([key, seq], map: "Outbox_unpublished_idx")
+  @@index([publishedAt])
+}
+
+// Marks an event as handled, in the same transaction as its effect
+model ProcessedEvent {
+  group       String
+  eventId     String
+  processedAt DateTime @default(now())
+
+  @@id([group, eventId])
+  @@index([processedAt])
+}
+
 enum PermLevel {
   OFFICER
   MANAGER

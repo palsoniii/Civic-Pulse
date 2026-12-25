@@ -22,7 +22,7 @@ interface ComplaintRecord {
 
 const PAGE_SIZE = 100;
 
-async function fetchPage(page: number): Promise<{ data: ComplaintRecord[]; total: number }> {
+async function fetchAfter(cursor?: string): Promise<ComplaintRecord[]> {
     const response = await axios.get(`${process.env.COMPLAINT_SERVICE_URL}/api/v1/complaints`, {
         headers: {
             "x-internal-service": signServiceToken("admin-service"),
@@ -30,11 +30,11 @@ async function fetchPage(page: number): Promise<{ data: ComplaintRecord[]; total
             "x-user-role": "ADMIN",
             "x-trace-id": `complaint-view-backfill-${Date.now()}`,
         },
-        params: { page, limit: PAGE_SIZE },
+        params: { limit: PAGE_SIZE, cursor },
         timeout: 10000,
     });
 
-    return response.data;
+    return response.data.data;
 }
 
 async function upsertComplaint(complaint: ComplaintRecord): Promise<"created" | "updated" | "skipped"> {
@@ -69,19 +69,16 @@ async function upsertComplaint(complaint: ComplaintRecord): Promise<"created" | 
 
 async function main(): Promise<void> {
     const totals = { created: 0, updated: 0, skipped: 0 };
-    let page = 1;
-    let seen = 0;
+    let cursor: string | undefined;
 
     for (;;) {
-        const { data, total } = await fetchPage(page);
+        const complaints = await fetchAfter(cursor);
+        if (complaints.length === 0) break;
 
-        for (const complaint of data) {
+        for (const complaint of complaints) {
             totals[await upsertComplaint(complaint)] += 1;
         }
-
-        seen += data.length;
-        if (data.length === 0 || seen >= total) break;
-        page += 1;
+        cursor = complaints[complaints.length - 1].id;
     }
 
     console.info(`[admin-service] ComplaintView backfill done: ${JSON.stringify(totals)}`);

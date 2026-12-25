@@ -1,25 +1,18 @@
-import { createConsumerGroup, startConsumer, startReclaimer } from "@civicpulse/shared-redis";
-import { createLogger } from "@civicpulse/shared-middleware";
 import type { AppEvent, ComplaintCreatedPayload, StatusChangedPayload } from "@civicpulse/shared-types";
-import { prisma } from "../prisma/client";
-
-const logger = createLogger("admin-complaint-projection");
-
-const STREAM = "complaints:events";
-const GROUP = "admin-projection-group";
+import type { Prisma } from "../prisma/client";
 
 /**
  * Applies a complaint event to the local ComplaintView read model.
- * Safe to replay: creates are upserts, and status changes only apply
- * when the event is newer than the row's last applied change.
+ * Safe to replay and to receive out of order: creates are upserts, a status change only applies when it is
+ * newer than the row's last applied change, and one that arrives before its complaint is retried later.
  */
-export async function applyComplaintEvent(event: AppEvent): Promise<void> {
+export async function applyComplaintEvent(event: AppEvent, tx: Prisma.TransactionClient): Promise<void> {
     const eventTime = new Date(event.timestamp);
 
     switch (event.event_type) {
         case "complaint.created": {
             const payload = event.payload as unknown as ComplaintCreatedPayload;
-            await prisma.complaintView.upsert({
+            await tx.complaintView.upsert({
                 where: { id: payload.complaint_id },
                 create: {
                     id: payload.complaint_id,
@@ -37,37 +30,17 @@ export async function applyComplaintEvent(event: AppEvent): Promise<void> {
 
         case "complaint.status_changed": {
             const payload = event.payload as unknown as StatusChangedPayload;
-            const { count } = await prisma.complaintView.updateMany({
+            if (!(await tx.complaintView.findUnique({ where: { id: payload.complaint_id } }))) {
+                throw new Error(`complaint ${payload.complaint_id} is not in the view yet`);
+            }
+            await tx.complaintView.updateMany({
                 where: { id: payload.complaint_id, updatedAt: { lt: eventTime } },
                 data: { status: payload.to_status, updatedAt: eventTime },
             });
-
-            if (count === 0) {
-                logger.warn("complaint_view_status_skipped", {
-                    complaint_id: payload.complaint_id,
-                    event_id: event.event_id,
-                    reason: "row missing or event older than last applied change",
-                });
-            }
             return;
         }
 
         default:
             return;
     }
-}
-
-export async function startComplaintProjection(): Promise<void> {
-    await createConsumerGroup(STREAM, GROUP);
-
-    startConsumer({
-        stream: STREAM,
-        group: GROUP,
-        consumer: `admin-projection-${process.env.POD_ID ?? "1"}`,
-        handler: applyComplaintEvent,
-    });
-
-    startReclaimer(STREAM, GROUP, `admin-projection-reclaimer-${process.env.POD_ID ?? "1"}`);
-
-    logger.info("Complaint projection consumer started", { stream: STREAM, group: GROUP });
 }
