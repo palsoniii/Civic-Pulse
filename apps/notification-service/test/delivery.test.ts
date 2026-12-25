@@ -63,10 +63,29 @@ it("retries a failed email later, without repeating the in-app message or anothe
     expect(sendMail.mock.calls[1][0].messageId).toBe(sendMail.mock.calls[0][0].messageId);
 });
 
-it("waits for the contact when the complaint event comes first, and gives up in the end", async () => {
+it("sends as soon as the contact arrives when the complaint event comes first", async () => {
     await handleComplaintEvent(statusEvent(), prisma);
-    for (let i = 0; i < 8; i += 1) { await makeDue(); await deliverAll(); }
+    await deliverAll();
     expect(sendMail).not.toHaveBeenCalled();
+    await contact("late@example.com");
+    await deliverAll();
+    expect(await logs("EMAIL")).toMatchObject([{ status: "SENT", attempts: 1 }]);
+});
+
+it("gives up when no contact arrives for two hours", async () => {
+    await handleComplaintEvent(statusEvent(), prisma);
+    await prisma.notificationLog.updateMany({ where: { userId }, data: { sentAt: new Date(Date.now() - 2 * 3600_000 - 1000) } });
+    await deliverAll();
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(await logs("EMAIL")).toMatchObject([{ status: "FAILED", nextAttemptAt: null, errorMessage: expect.stringContaining("No contact") }]);
+});
+
+it("gives up after the eighth failed attempt", async () => {
+    await contact("a@example.com");
+    await handleComplaintEvent(statusEvent(), prisma);
+    sendMail.mockRejectedValue(new Error("mail server down"));
+    for (let i = 0; i < 8; i += 1) { await makeDue(); await deliverAll(); }
+    expect(sendMail).toHaveBeenCalledTimes(8);
     expect(await logs("EMAIL")).toMatchObject([{ status: "FAILED", attempts: 8, nextAttemptAt: null }]);
 });
 

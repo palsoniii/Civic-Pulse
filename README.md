@@ -65,19 +65,21 @@ flowchart LR
     NS --> PGN[("postgres-notifications")]
 ```
 
+Each service with background work runs as two containers from one image: an API that answers requests, and a worker (`user-worker`, `complaint-worker`, `admin-worker`, `notification-worker`) that publishes and handles events and sends email. With the workers stopped, people can still file and change complaints; notifications and dashboard updates follow when the workers return.
+
 Async work is decoupled from the write path via Redis Streams. Every service writes its events to a transactional **outbox** table together with the change itself, so a committed change always has its event. Events are published at least once and take effect once: consumers record each event in the same transaction as its effect. Failed events are retried 8 times over about 20 minutes, then moved to a dead-letter stream, from where they can be replayed.
 
 ```mermaid
 flowchart LR
-    US2["user-service\n(outbox)"] -->|"user.registered\nuser.updated"| UE[("user:events")]
-    CS2["complaint-service\n(outbox)"] -->|"complaint.created\nstatus changed"| CE[("complaints:events")]
-    AS2["admin-service\n(outbox)"] -->|"complaint.assigned"| CE
+    US2["user-worker\n(outbox)"] -->|"user.registered\nuser.updated"| UE[("user:events")]
+    CS2["complaint-worker\n(outbox)"] -->|"complaint.created\nstatus changed"| CE[("complaints:events")]
+    AS2["admin-worker\n(outbox)"] -->|"complaint.assigned"| CE
 
-    UE --> NSc["notification-service\n(notification-user-group)"]
-    CE --> NSc2["notification-service\n(notification-group)"]
-    CE --> ASc["admin-service\n(admin-projection-group)"]
+    UE --> NSc["notification-worker\n(notification-user-group)"]
+    CE --> NSc2["notification-worker\n(notification-group)"]
+    CE --> ASc["admin-worker\n(admin-projection-group)"]
 
-    ME[("media:events")] -. "media.uploaded\n(no producer yet — media-service is a stub)" .-> CSc["complaint-service\n(media-link-group)"]
+    ME[("media:events")] -. "media.uploaded\n(no producer yet — media-service is a stub)" .-> CSc["complaint-worker\n(media-link-group)"]
 ```
 
 **Key design decisions:**
@@ -88,7 +90,7 @@ flowchart LR
 | [Outbox](docs/adr/0001-outbox.md) in every service that emits events | A committed change always has its event, even if Redis is down at that moment |
 | [Signed service tokens](docs/adr/0002-service-identity.md) | A caller inside the network cannot pose as the gateway. Also lists what still works when Redis is down |
 | [Retries and dead letters](docs/adr/0003-event-retries.md) | A failed event is not lost, and a repeated one changes nothing |
-| [API and workers can run apart](docs/adr/0004-api-worker-split.md) | A new version can take traffic before it handles events |
+| [API and workers can run apart](docs/adr/0004-api-worker-split.md), and [do so in Docker](docs/adr/0005-worker-containers.md) | A new version can take traffic before it handles events, and either half can stop without stopping the other |
 | Redis-backed JWT ID revocation + single-use, hashed refresh tokens | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
@@ -353,7 +355,7 @@ Docker Compose reads one file, `.env` in the root ([.env.example](.env.example))
 | media-service | `REDIS_URL` | `PORT` defaults `3005` |
 
 - `INTERNAL_AUTH_SECRET` (≥32 chars) must be the same in every service that lists it. It signs the short-lived tokens services use to recognise each other.
-- `RUN_MODE` is `api`, `worker` or `both` (default) for every service. See [ADR 4](docs/adr/0004-api-worker-split.md).
+- `RUN_MODE` is `api`, `worker` or `both`. Docker Compose sets it for each container. `npm run dev` and the Docker development setup use `both`, so there is one process per service.
 - `SHUTDOWN_DRAIN_MS` (default 2000) and `SHUTDOWN_DEADLINE_MS` (default 15000) control stopping. Give containers longer than the deadline before they are killed.
 - The web image needs only `GATEWAY_URL`. The browser calls `/api` on the web app's own address, so one image works everywhere. `ALLOWED_ORIGINS` is only for web apps on another address.
 - `TRUST_PROXY` is the number of reverse proxies in front of the gateway. Too low and everyone behind the proxy shares one rate limit; too high and clients can fake their address.
@@ -376,7 +378,7 @@ npm run dev
 npm run build
 npm run lint
 npm test                    # unit and integration tests. Needs Docker: uses its own Postgres and Redis
-npm run test:e2e            # two of every service: whole flow, permissions, replacing, killing, Redis restart
+npm run test:e2e            # two APIs and two workers of every service: whole flow, permissions, replacing, killing, Redis restart
 npm run test:smoke          # against the running stack
 ```
 
@@ -400,8 +402,8 @@ This runs the new migrations, then replaces the services, with a short gap. To u
 **Once, for data from before December 2026,** copy existing users and complaints to the services that now keep their own copy. Until then those users get no email, and the dashboard misses older complaints:
 
 ```bash
-docker compose exec user-service node dist/scripts/publish-contacts.js
-docker compose exec admin-service node dist/scripts/backfill-complaint-view.js
+docker compose exec user-worker node dist/scripts/publish-contacts.js
+docker compose exec admin-worker node dist/scripts/backfill-complaint-view.js
 ```
 
 That update also signs everyone out once.
@@ -427,7 +429,7 @@ Being direct about this rather than leaving it implicit:
 
 - **Redis is required** — without it the gateway answers `503`, because it could not check revoked tokens or limit password guessing.
 - **Anyone who knows an email address can block its login** for 15 minutes with ten wrong passwords. Existing sessions keep working.
-- **Nothing raises an alarm** — there are no metrics. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
+- **Nothing raises an alarm** — there are no metrics. If a worker stops for good, requests keep working and only the missing notifications show it. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
 - **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
 - **`media-service` is scaffolded, not implemented** — health checks work, upload routes return `501`, and the `media:events` stream has a consumer (complaint-service) but no producer yet.

@@ -18,15 +18,24 @@ const SERVICES = [...Object.keys(DATABASES), "media-service", "gateway"];
 export const databaseUrl = (service: string): string => `${PG}/${DATABASES[service]}`;
 export const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+/** Below the range systems use for outgoing connections. One of those could take the port before the service does. */
+let nextPort = 21_000;
+
 async function freePort(): Promise<number> {
+    const port = nextPort++;
     const server = net.createServer();
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
-    const { port } = server.address() as AddressInfo;
+    const free = await new Promise<boolean>((resolve) => {
+        server.once("error", () => resolve(false));
+        server.listen(port, () => resolve(true));
+    });
+    if (!free) return freePort();
     await new Promise((resolve) => { server.close(resolve); });
     return port;
 }
 
-export interface Instance { service: string; url: string; process: ChildProcess; exit: Promise<number | null>; ready: boolean; log: string }
+type Mode = "api" | "worker";
+
+export interface Instance { service: string; mode: Mode; url: string; process: ChildProcess; exit: Promise<number | null>; ready: boolean; log: string }
 
 /** Accepts every mail and remembers it, unless told to refuse. */
 export class MailServer {
@@ -67,7 +76,7 @@ export class MailServer {
     stop(): void { this.server.close(); }
 }
 
-/** All services as real processes, any number of each, behind a load balancer that follows /readyz. */
+/** All services as real processes, API and workers apart, any number of each. A load balancer that follows /readyz spreads requests over the APIs. */
 export class Stack {
     readonly mail = new MailServer();
     instances: Instance[] = [];
@@ -91,7 +100,10 @@ export class Stack {
         await this.mail.start();
         for (const service of SERVICES) this.balancers[service] = await this.balance(service);
         this.poll = setInterval(() => { for (const i of this.instances) void this.check(i); }, 100);
-        await Promise.all(SERVICES.flatMap((service) => Array.from({ length: copies }, () => this.launch(service))));
+        await Promise.all(SERVICES.flatMap((service) => Array.from({ length: copies }, () => [
+            this.launch(service, "api"),
+            ...(DATABASES[service] ? [this.launch(service, "worker")] : []),
+        ]).flat()));
     }
 
     private async check(instance: Instance): Promise<void> {
@@ -101,7 +113,7 @@ export class Stack {
     /** Forwards each request to the next ready instance. */
     private async balance(service: string): Promise<string> {
         const server = http.createServer((req, res) => {
-            const ready = this.instances.filter((i) => i.service === service && i.ready);
+            const ready = this.instances.filter((i) => i.service === service && i.mode === "api" && i.ready);
             if (ready.length === 0) { res.writeHead(502).end(); return; }
             this.turn += 1;
             const target = new URL(ready[this.turn % ready.length].url);
@@ -117,7 +129,7 @@ export class Stack {
         return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     }
 
-    async launch(service: string, env: Record<string, string> = {}): Promise<Instance> {
+    async launch(service: string, mode: Mode): Promise<Instance> {
         const port = await freePort();
         const child = spawn(process.execPath, ["dist/server.js"], {
             cwd: path.join(ROOT, "apps", service),
@@ -129,19 +141,23 @@ export class Stack {
                 ADMIN_SERVICE_URL: this.balancers["admin-service"], NOTIFICATION_SERVICE_URL: this.balancers["notification-service"],
                 MEDIA_SERVICE_URL: this.balancers["media-service"],
                 SMTP_HOST: "127.0.0.1", SMTP_PORT: String(this.mail.port), SMTP_USER: "u", SMTP_PASS: "p",
-                SHUTDOWN_DRAIN_MS: "500", ...env,
+                SHUTDOWN_DRAIN_MS: "500", RUN_MODE: mode,
             },
         });
         const instance: Instance = {
-            service, url: `http://127.0.0.1:${port}`, process: child, ready: false, log: "",
+            service, mode, url: `http://127.0.0.1:${port}`, process: child, ready: false, log: "",
             exit: new Promise((resolve) => { child.on("exit", (code) => resolve(code)); }),
         };
         child.stdout.on("data", (chunk) => { instance.log += chunk; });
         child.stderr.on("data", (chunk) => { instance.log += chunk; });
         this.instances.push(instance);
         for (let i = 0; i < 100 && !instance.ready; i += 1) { await sleep(100); await this.check(instance); }
-        if (!instance.ready) throw new Error(`${service} did not become ready:\n${instance.log.slice(-2000)}`);
+        if (!instance.ready) throw new Error(`${service} (${mode}) did not become ready:\n${instance.log.slice(-2000)}`);
         return instance;
+    }
+
+    only(service: string, mode: Mode): Instance[] {
+        return this.instances.filter((i) => i.service === service && i.mode === mode);
     }
 
     /** Sends SIGTERM and returns the exit code. */

@@ -10,7 +10,7 @@ import { PrismaClient as NotificationDb } from "../apps/notification-service/gen
 import { PrismaClient as UserDb } from "../apps/user-service/generated/client";
 import { adminToken, databaseUrl, newComplaint, REDIS_URL, sleep, Stack } from "./harness";
 
-// Two of every service, all with their workers on, for every test in this file.
+// Two APIs and two workers of every service, for every test in this file.
 const stack = new Stack();
 const users = new UserDb({ datasourceUrl: databaseUrl("user-service") });
 const complaints = new ComplaintDb({ datasourceUrl: databaseUrl("complaint-service") });
@@ -168,7 +168,7 @@ async function traffic(reporters: User[], stop: () => boolean) {
                 const res = await stack.call("PATCH", `/complaints/${complaint.id}/status`, boss, { status: next });
                 if (res.status === 200) { complaint.status = next; complaint.changes += 1; } else failures.push(`change ${res.status}`);
             }
-            await sleep(100);
+            await sleep(250); // stays below 100 requests a minute per user
         }
     }));
     return { created, failures };
@@ -180,11 +180,9 @@ it("replaces every instance under load: no failed request, no lost event, no dup
     const load = traffic(reporters, () => done);
 
     const old = [...stack.instances];
-    for (const service of new Set(old.map((i) => i.service))) {
-        for (const instance of old.filter((i) => i.service === service)) {
-            await stack.launch(service);
-            expect(await stack.terminate(instance), instance.log.slice(-1500)).toBe(0);
-        }
+    for (const instance of old) {
+        await stack.launch(instance.service, instance.mode);
+        expect(await stack.terminate(instance), instance.log.slice(-1500)).toBe(0);
     }
     done = true;
     const { created, failures } = await load;
@@ -199,11 +197,11 @@ it("delivers everything after instances are killed without warning", async () =>
     const load = traffic(reporters, () => done);
     await sleep(500);
     for (const service of ["notification-service", "admin-service"]) {
-        const [victim] = stack.instances.filter((i) => i.service === service);
+        const [victim] = stack.only(service, "worker");
         victim.process.kill("SIGKILL");
         await victim.exit;
         stack.instances = stack.instances.filter((i) => i !== victim);
-        await stack.launch(service);
+        await stack.launch(service, "worker");
     }
     done = true;
     const { created, failures } = await load;
@@ -228,3 +226,65 @@ it("recovers by itself when Redis restarts", async () => {
     expect(stack.instances.every((i) => i.process.exitCode === null)).toBe(true);
     await expectNothingLostOrRepeated(created);
 }, 120_000);
+
+const DATABASE_SERVICES = ["user-service", "complaint-service", "admin-service", "notification-service"];
+const inApp = (userId: string) => notifications.notificationLog.count({ where: { userId, channel: "IN_APP" } });
+
+it("accepts complaints with every worker stopped, and delivers their notifications once workers return", async () => {
+    const citizen = await stack.signUp();
+    await until(async () => stack.mail.mails.filter((m) => m.to === citizen.email).length).toBe(1);
+    await Promise.all(DATABASE_SERVICES.flatMap((service) => stack.only(service, "worker")).map((i) => stack.terminate(i)));
+
+    const end = Date.now() + 1500;
+    const { created, failures } = await traffic([citizen], () => Date.now() > end);
+    expect(failures).toEqual([]);
+    expect(created.length).toBeGreaterThan(2);
+    const { body } = await stack.call("GET", `/complaints/${created[0].id}`, citizen.token);
+    expect(body.status).toBe("RESOLVED");
+    expect(await complaints.outbox.count({ where: { published: false } })).toBe(created.length * 3);
+    expect(await inApp(citizen.id)).toBe(0);
+
+    await Promise.all(DATABASE_SERVICES.flatMap((service) => [stack.launch(service, "worker"), stack.launch(service, "worker")]));
+    await expectNothingLostOrRepeated(created);
+}, 90_000);
+
+it("keeps processing with every API stopped", async () => {
+    const citizen = await stack.signUp();
+    // Held back until the APIs are gone, so what follows is the workers' doing alone
+    await Promise.all(stack.only("complaint-service", "worker").map((i) => stack.terminate(i)));
+    const { body: { id } } = await stack.call("POST", "/complaints", citizen.token, newComplaint);
+    await Promise.all(DATABASE_SERVICES.flatMap((service) => stack.only(service, "api")).map((i) => stack.terminate(i)));
+    expect((await stack.call("GET", "/complaints", citizen.token)).status).toBeGreaterThanOrEqual(500);
+
+    await Promise.all([stack.launch("complaint-service", "worker"), stack.launch("complaint-service", "worker")]);
+    await until(() => inApp(citizen.id)).toBe(1);
+    await until(async () => (await admin.complaintView.findUnique({ where: { id } }))?.status).toBe("OPEN");
+    await until(async () => stack.mail.mails.filter((m) => m.to === citizen.email).length).toBe(2);
+
+    await Promise.all(DATABASE_SERVICES.flatMap((service) => [stack.launch(service, "api"), stack.launch(service, "api")]));
+    expect((await stack.call("GET", "/complaints", citizen.token)).status).toBe(200);
+}, 90_000);
+
+it("handles each event once although both workers take part and every event is delivered several times", async () => {
+    const userId = randomUUID();
+    const events = Array.from({ length: 60 }, () => randomUUID());
+    const pipeline = redis.pipeline();
+    for (const event_id of events) {
+        const data = JSON.stringify({
+            event_id, event_type: "complaint.created", timestamp: new Date().toISOString(), service_origin: "test",
+            payload: { complaint_id: randomUUID(), reporter_id: userId, category: "OTHER", priority: "LOW", status: "OPEN", created_at: new Date().toISOString() },
+        });
+        // Next to each other, so that both workers get hold of the same event at the same time
+        for (let copy = 0; copy < 4; copy += 1) pipeline.xadd("complaints:events", "*", "data", data);
+    }
+    await pipeline.exec();
+
+    await until(async () => ((await redis.xpending("complaints:events", "notification-group")) as [number])[0]).toBe(0);
+    await until(() => inApp(userId)).toBe(events.length);
+    await sleep(1000);
+    expect(await inApp(userId)).toBe(events.length);
+
+    const consumers = (await redis.xinfo("CONSUMERS", "complaints:events", "notification-group")) as Array<Array<string | number>>;
+    const active = consumers.filter((c) => Number(c[c.indexOf("inactive") + 1]) >= 0 && Number(c[c.indexOf("inactive") + 1]) < 5000);
+    expect(active).toHaveLength(2);
+});

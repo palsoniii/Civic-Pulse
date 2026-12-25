@@ -166,8 +166,12 @@ else
   log_fail "Final complaint status is RESOLVED"
 fi
 
-sleep 2
-NOTIFICATION_COUNT=$(docker compose exec -T postgres-notifications psql -U civicpulse -d notifications_db -tAc "SELECT COUNT(*) FROM \"NotificationLog\" WHERE \"userId\" = '${USER_ID}';" | tr -d '[:space:]')
+# The workers handle this, in containers of their own
+for _ in {1..20}; do
+  NOTIFICATION_COUNT=$(docker compose exec -T postgres-notifications psql -U civicpulse -d notifications_db -tAc "SELECT COUNT(*) FROM \"NotificationLog\" WHERE \"userId\" = '${USER_ID}';" | tr -d '[:space:]')
+  [[ "${NOTIFICATION_COUNT:-0}" -gt 0 ]] && break
+  sleep 1
+done
 if [[ "${NOTIFICATION_COUNT:-0}" -gt 0 ]]; then
   log_pass "Notification log has entries for reporter (${NOTIFICATION_COUNT})"
 else
