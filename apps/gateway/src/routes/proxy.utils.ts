@@ -1,4 +1,5 @@
 import { createProxyMiddleware } from "http-proxy-middleware";
+import { signServiceToken } from "@civicpulse/shared-middleware";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "http";
 
 export function createServiceProxy(target: string) {
@@ -8,6 +9,8 @@ export function createServiceProxy(target: string) {
         pathRewrite: (_path, req) => (req as IncomingMessage & { originalUrl?: string }).originalUrl ?? _path,
         on: {
             proxyReq: (proxyReq: ClientRequest, req: IncomingMessage) => {
+                proxyReq.setHeader("x-internal-service", signServiceToken("gateway"));
+
                 const traceId = req.headers["x-trace-id"];
                 if (traceId) {
                     proxyReq.setHeader("X-Trace-Id", traceId as string);

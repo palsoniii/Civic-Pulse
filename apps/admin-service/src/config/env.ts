@@ -6,6 +6,7 @@ const EnvSchema = z.object({
     PORT: z.string().default("3003"),
     DATABASE_URL: z.string().url(),
     REDIS_URL: z.string().url(),
+    INTERNAL_AUTH_SECRET: z.string().min(32),
     COMPLAINT_SERVICE_URL: z.string().url(),
     LOG_LEVEL: z.enum(["error", "warn", "info", "debug"]).default("info"),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),

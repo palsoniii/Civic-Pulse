@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { internalAuth } from "../middleware/internal-auth";
+import { requireService } from "@civicpulse/shared-middleware";
 import { adminGuard } from "../middleware/admin-guard";
 import { createDepartmentHandler, listDepartmentsHandler } from "../controllers/department.controller";
 import { assignComplaintHandler, listAssignmentsHandler } from "../controllers/assignment.controller";
@@ -8,7 +8,7 @@ import { getSlaViolationsHandler } from "../controllers/sla.controller";
 
 const router = Router();
 
-router.use(internalAuth);
+router.use(requireService("gateway"));
 router.use(adminGuard);
 
 router.post("/departments", createDepartmentHandler);

@@ -1,6 +1,6 @@
 import express from "express";
 import cookieParser from "cookie-parser";
-import { requestLogger, errorHandler } from "@civicpulse/shared-middleware";
+import { requestLogger, errorHandler, requireService } from "@civicpulse/shared-middleware";
 import { createLogger } from "@civicpulse/shared-middleware";
 import { prisma } from "./prisma/client";
 import { createRedisClient } from "@civicpulse/shared-redis";
@@ -34,6 +34,7 @@ export function buildApp(): express.Application {
     });
 
     // ── Routes ────────────────────────────────────
+    app.use("/api/v1/users", requireService("gateway"));
     app.use("/api/v1/users", authRoutes);
     app.use("/api/v1/users", profileRoutes);
 

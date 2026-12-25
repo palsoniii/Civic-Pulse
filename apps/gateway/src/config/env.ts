@@ -5,6 +5,7 @@ import { z } from "zod";
 const EnvSchema = z.object({
     PORT: z.string().default("3000"),
     REDIS_URL: z.string().url(),
+    INTERNAL_AUTH_SECRET: z.string().min(32),
     JWT_SECRET: z.string().min(16),
     USER_SERVICE_URL: z.string().url(),
     COMPLAINT_SERVICE_URL: z.string().url(),

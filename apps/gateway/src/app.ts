@@ -8,6 +8,7 @@ import { createRedisClient } from "@civicpulse/shared-redis";
 import { env } from "./config/env";
 import { services } from "./config/services";
 import { traceIdMiddleware } from "./middleware/traceId.middleware";
+import { stripTrustedHeaders } from "./middleware/stripTrustedHeaders.middleware";
 import usersRouter from "./routes/users.routes";
 import complaintsRouter from "./routes/complaints.routes";
 import adminRouter from "./routes/admin.routes";
@@ -18,6 +19,8 @@ const logger = createLogger("gateway");
 
 export function buildApp(): express.Application {
     const app = express();
+
+    app.use(stripTrustedHeaders);
 
     // ── CORS ─────────────────────────────────────────────────────────────────────
     const allowedOrigins = env.ALLOWED_ORIGINS.split(",").map((o) => o.trim());

@@ -6,17 +6,20 @@
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc",
     "dev": "node ../../node_modules/typescript/bin/tsc --watch",
-    "lint": "node ../../node_modules/typescript/bin/tsc --noEmit"
+    "lint": "node ../../node_modules/typescript/bin/tsc --noEmit",
+    "test": "../../scripts/test.sh packages/shared-middleware"
   },
   "dependencies": {
     "@civicpulse/shared-types": "*",
     "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.3",
     "uuid": "^9.0.0",
     "winston": "^3.13.0",
     "zod": "^3.22.4"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/uuid": "^9.0.8",
     "typescript": "^5.4.0"
   }

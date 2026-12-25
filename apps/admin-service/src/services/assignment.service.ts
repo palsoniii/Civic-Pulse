@@ -1,6 +1,6 @@
 import axios from "axios";
 import type { Assignment } from "@prisma/client";
-import { AppError } from "@civicpulse/shared-middleware";
+import { AppError, signServiceToken } from "@civicpulse/shared-middleware";
 import { prisma } from "../prisma/client";
 import { publishComplaintAssigned } from "../events/publishers";
 
@@ -32,7 +32,7 @@ export async function fetchComplaintDetails(
             `${process.env.COMPLAINT_SERVICE_URL}/api/v1/complaints/${complaintId}`,
             {
                 headers: {
-                    "x-internal-service": "admin-service",
+                    "x-internal-service": signServiceToken("admin-service"),
                     "x-user-id": adminUserId,
                     "x-user-role": "ADMIN",
                     "x-trace-id": traceId,

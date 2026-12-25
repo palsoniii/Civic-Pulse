@@ -1,5 +1,6 @@
 import "../config/env";
 import axios from "axios";
+import { signServiceToken } from "@civicpulse/shared-middleware";
 import { prisma } from "../prisma/client";
 
 /**
@@ -24,7 +25,7 @@ const PAGE_SIZE = 100;
 async function fetchPage(page: number): Promise<{ data: ComplaintRecord[]; total: number }> {
     const response = await axios.get(`${process.env.COMPLAINT_SERVICE_URL}/api/v1/complaints`, {
         headers: {
-            "x-internal-service": "admin-service",
+            "x-internal-service": signServiceToken("admin-service"),
             "x-user-id": "admin-service-backfill",
             "x-user-role": "ADMIN",
             "x-trace-id": `complaint-view-backfill-${Date.now()}`,

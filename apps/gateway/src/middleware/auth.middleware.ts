@@ -52,7 +52,6 @@ export async function authMiddleware(
         if (payload.exp) {
             req.headers["x-token-exp"] = String(payload.exp);
         }
-        req.headers["x-internal-service"] = "gateway";
 
         // ── Strip raw JWT so downstream services never see it ───────
         delete req.headers["authorization"];
