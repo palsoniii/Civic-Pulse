@@ -15,6 +15,8 @@ export interface ConsumerConfig {
   /** Wait before the first retry; it doubles each time */
   retryBaseMs?: number;
   maxAttempts?: number;
+  /** Called before an event moves to the dead-letter stream, to record that it will not be handled */
+  onGiveUp?: (event: AppEvent) => Promise<void>;
 }
 
 type Entry = [id: string, fields: string[] | null];
@@ -44,7 +46,7 @@ export function startConsumer(config: ConsumerConfig): Worker {
   const {
     stream, group, handler,
     consumer = `${hostname()}-${process.pid}`,
-    batchSize = 10, blockMs = 2000, retryBaseMs = 10_000, maxAttempts = 8,
+    batchSize = 10, blockMs = 2000, retryBaseMs = 10_000, maxAttempts = 8, onGiveUp,
   } = config;
   const client = createBlockingClient();
   let stopping = false;
@@ -61,9 +63,10 @@ export function startConsumer(config: ConsumerConfig): Worker {
     groupReady = true;
   };
 
-  const deadLetter = async (id: string, fields: string[], attempts: number, reason: string): Promise<void> => {
+  const deadLetter = async (id: string, fields: string[], attempts: number, reason: string, readable = true): Promise<void> => {
     console.error(`[shared-redis] ${stream}/${group}: giving up on ${id} after ${attempts} attempt(s): ${reason}`);
     const at = fields.indexOf("data");
+    if (onGiveUp && readable) await onGiveUp(parseEvent(fields));
     await client
       .multi()
       .xadd(
@@ -85,7 +88,7 @@ export function startConsumer(config: ConsumerConfig): Worker {
     try {
       event = parseEvent(fields);
     } catch (err) {
-      await deadLetter(id, fields, attempt, String(err));
+      await deadLetter(id, fields, attempt, String(err), false);
       return;
     }
     try {
