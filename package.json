@@ -8,14 +8,26 @@
   ],
   "scripts": {
     "dev": "turbo run dev",
-    "build": "npm run build --workspace=packages/shared-types && npm run build --workspace=packages/shared-middleware && npm run build --workspace=packages/shared-redis && npm run build --workspace=apps/gateway && node ./node_modules/prisma/build/index.js generate --schema=./apps/user-service/prisma/schema.prisma && npm run build --workspace=apps/user-service && node ./node_modules/prisma/build/index.js generate --schema=./apps/complaint-service/prisma/schema.prisma && npm run build --workspace=apps/complaint-service && node ./node_modules/prisma/build/index.js generate --schema=./apps/admin-service/prisma/schema.prisma && npm run build --workspace=apps/admin-service && node ./node_modules/prisma/build/index.js generate --schema=./apps/notification-service/prisma/schema.prisma && npm run build --workspace=apps/notification-service && npm run build --workspace=apps/media-service && npm run build --workspace=apps/web",
-    "test": "turbo run test",
-    "lint": "npm run lint --workspace=packages/shared-types && npm run lint --workspace=packages/shared-middleware && npm run lint --workspace=packages/shared-redis && npm run lint --workspace=apps/gateway && node ./node_modules/prisma/build/index.js generate --schema=./apps/user-service/prisma/schema.prisma && npm run lint --workspace=apps/user-service && node ./node_modules/prisma/build/index.js generate --schema=./apps/complaint-service/prisma/schema.prisma && npm run lint --workspace=apps/complaint-service && node ./node_modules/prisma/build/index.js generate --schema=./apps/admin-service/prisma/schema.prisma && npm run lint --workspace=apps/admin-service && node ./node_modules/prisma/build/index.js generate --schema=./apps/notification-service/prisma/schema.prisma && npm run lint --workspace=apps/notification-service && npm run lint --workspace=apps/media-service && npm run lint --workspace=apps/web",
-    "test:integration": "bash ./scripts/smoke-test.sh"
+    "build": "turbo run build",
+    "lint": "turbo run lint && eslint test-support e2e && tsc --noEmit -p e2e",
+    "test": "bash ./scripts/test.sh",
+    "test:e2e": "bash ./scripts/test-e2e.sh",
+    "test:smoke": "bash ./scripts/smoke-test.sh",
+    "db:seed": "turbo run db:seed"
   },
-  "packageManager": "npm@10.9.4",
+  "packageManager": "npm@11.21.3",
   "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.39.1",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.5.0",
     "turbo": "^2.0.0",
-    "typescript": "^5.4.0"
+    "typescript": "^5.4.0",
+    "typescript-eslint": "^8.50.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

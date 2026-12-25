@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction, RequestHandler } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 
 /**
  * Generates or propagates an X-Trace-Id header.
@@ -9,7 +9,7 @@ import { v4 as uuidv4 } from "uuid";
  */
 export function traceIdMiddleware(req: Request, res: Response, next: NextFunction): void {
     const existing = req.headers["x-trace-id"] as string | undefined;
-    const traceId = existing ?? uuidv4();
+    const traceId = existing ?? randomUUID();
 
     // Store on request for downstream use within this process
     req.traceId = traceId;

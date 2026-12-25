@@ -1,8 +1,12 @@
 import { Request, Response, NextFunction } from "express";
-import { z } from "zod";
-import { AppError } from "@civicpulse/shared-middleware";
-import { CreateComplaintSchema } from "@civicpulse/shared-types";
-import { ComplaintStatus, Category } from "@prisma/client";
+import { AppError, getViewer } from "@civicpulse/shared-middleware";
+import {
+    CreateComplaintSchema,
+    IdParamsSchema,
+    ListComplaintsQuerySchema,
+    PageQuerySchema,
+    UpdateComplaintStatusSchema,
+} from "@civicpulse/shared-types";
 import {
     createComplaint,
     listComplaints,
@@ -10,15 +14,8 @@ import {
     getComplaintById,
     changeStatus,
 } from "../services/complaint.service";
-import {
-    getCachedDetail,
-    setCachedDetail,
-    getCachedList,
-    setCachedList,
-    buildListCacheKey,
-    invalidateDetail,
-    invalidateListKeys,
-} from "../cache/complaint.cache";
+import { cached, invalidateComplaints } from "../cache/complaint.cache";
+import { forViewer } from "../services/visibility.service";
 
 // ─────────────────────────────────────────────
 // POST /api/v1/complaints
@@ -44,15 +41,10 @@ export async function createComplaintHandler(
         }
 
         const complaint = await createComplaint(
-            {
-                category: body.category as Category,
-                description: body.description,
-                lat,
-                lng,
-                priority: body.priority,
-            },
+            { category: body.category, description: body.description, lat, lng, priority: body.priority },
             reporterId
         );
+        await invalidateComplaints();
 
         res.status(201).json(complaint);
     } catch (err) {
@@ -70,21 +62,11 @@ export async function listComplaintsHandler(
     next: NextFunction
 ): Promise<void> {
     try {
-        const status = req.query["status"] as ComplaintStatus | undefined;
-        const category = req.query["category"] as Category | undefined;
-        const page = Math.max(1, parseInt((req.query["page"] as string) ?? "1", 10) || 1);
-        const limit = Math.min(100, parseInt((req.query["limit"] as string) ?? "20", 10) || 20);
+        const query = ListComplaintsQuerySchema.parse(req.query);
+        const result = await cached(`list:${JSON.stringify(query)}`, () => listComplaints(query));
 
-        const cacheKey = buildListCacheKey(status, category, page);
-        const cached = await getCachedList(cacheKey);
-        if (cached) {
-            res.status(200).json(cached);
-            return;
-        }
-
-        const result = await listComplaints({ category, status, page, limit });
-        await setCachedList(cacheKey, result);
-        res.status(200).json(result);
+        const viewer = getViewer(req);
+        res.status(200).json({ ...result, data: result.data.map((complaint) => forViewer(complaint, viewer)) });
     } catch (err) {
         next(err);
     }
@@ -105,11 +87,8 @@ export async function getMyComplaintsHandler(
             return next(new AppError(400, "Missing x-user-id header", "MISSING_USER_ID"));
         }
 
-        const page = Math.max(1, parseInt((req.query["page"] as string) ?? "1", 10) || 1);
-        const limit = Math.min(100, parseInt((req.query["limit"] as string) ?? "20", 10) || 20);
-
-        const result = await getMyComplaints(reporterId, page, limit);
-        res.status(200).json(result);
+        const { page, limit } = PageQuerySchema.parse(req.query);
+        res.status(200).json(await getMyComplaints(reporterId, page, limit));
     } catch (err) {
         next(err);
     }
@@ -125,22 +104,13 @@ export async function getComplaintByIdHandler(
     next: NextFunction
 ): Promise<void> {
     try {
-        const { id } = req.params;
-
-        // Cache-first
-        const cached = await getCachedDetail(id);
-        if (cached) {
-            res.status(200).json(cached);
-            return;
-        }
-
-        const complaint = await getComplaintById(id);
+        const { id } = IdParamsSchema.parse(req.params);
+        const complaint = await cached(`detail:${id}`, () => getComplaintById(id));
         if (!complaint) {
             return next(new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND"));
         }
 
-        await setCachedDetail(id, complaint);
-        res.status(200).json(complaint);
+        res.status(200).json(forViewer(complaint, getViewer(req)));
     } catch (err) {
         next(err);
     }
@@ -150,33 +120,23 @@ export async function getComplaintByIdHandler(
 // PATCH /api/v1/complaints/:id/status
 // ─────────────────────────────────────────────
 
-const PatchStatusBody = z.object({
-    status: z.nativeEnum(ComplaintStatus),
-    reason: z.string().optional(),
-});
-
 export async function changeStatusHandler(
     req: Request,
     res: Response,
     next: NextFunction
 ): Promise<void> {
     try {
-        const { id } = req.params;
+        const { id } = IdParamsSchema.parse(req.params);
         const changedBy = (req.headers["x-user-id"] as string | undefined) ?? "unknown";
 
-        const body = PatchStatusBody.parse(req.body);
+        const body = UpdateComplaintStatusSchema.parse(req.body);
         const updated = await changeStatus(id, body, changedBy);
 
         if (!updated) {
             return next(new AppError(404, "Complaint not found", "COMPLAINT_NOT_FOUND"));
         }
 
-        // Invalidate stale cache entries
-        await Promise.all([
-            invalidateDetail(id),
-            invalidateListKeys(),
-        ]);
-
+        await invalidateComplaints();
         res.status(200).json(updated);
     } catch (err) {
         next(err);

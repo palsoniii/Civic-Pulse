@@ -2,118 +2,55 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  lint-and-type-check:
+  # Lint, types, and every test that needs only Postgres and Redis
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
       - run: npm ci
       - run: npm run build
       - run: npm run lint
+      - run: npm test
+      # Two of every service: replaced under load, killed, Redis restarted
+      - run: npm run test:e2e
 
-  unit-tests:
+  # The real images, from sign-up to notification
+  stack:
     runs-on: ubuntu-latest
-    needs: lint-and-type-check
+    timeout-minutes: 25
+    env:
+      COMPOSE_PARALLEL_LIMIT: 3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npm run test --workspace=apps/user-service
-      - run: npm run test --workspace=apps/complaint-service
-      - run: npm run test --workspace=packages/shared-types
-
-  integration:
-    runs-on: ubuntu-latest
-    needs: unit-tests
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - name: Create service env files for CI
-        run: |
-          cat > .env.user-service <<'EOF'
-          PORT=3001
-          NODE_ENV=test
-          DATABASE_URL=postgresql://civicpulse:civicpulse_secret@postgres-users:5432/users_db
-          REDIS_URL=redis://redis:6379
-          JWT_SECRET=ci_jwt_secret_for_civicpulse
-          JWT_EXPIRY=15m
-          LOG_LEVEL=info
-          EOF
-
-          cat > .env.complaint-service <<'EOF'
-          PORT=3002
-          NODE_ENV=test
-          DATABASE_URL=postgresql://civicpulse:civicpulse_secret@postgres-complaints:5432/complaints_db
-          REDIS_URL=redis://redis:6379
-          LOG_LEVEL=info
-          EOF
-
-          cat > .env.admin-service <<'EOF'
-          PORT=3003
-          NODE_ENV=test
-          DATABASE_URL=postgresql://civicpulse:civicpulse_secret@postgres-admin:5432/admin_db
-          REDIS_URL=redis://redis:6379
-          COMPLAINT_SERVICE_URL=http://complaint-service:3002
-          LOG_LEVEL=info
-          EOF
-
-          cat > .env.notification-service <<'EOF'
-          PORT=3004
-          NODE_ENV=test
-          DATABASE_URL=postgresql://civicpulse:civicpulse_secret@postgres-notifications:5432/notifications_db
-          REDIS_URL=redis://redis:6379
-          SMTP_HOST=smtp.ethereal.email
-          SMTP_PORT=587
-          SMTP_USER=
-          SMTP_PASS=
-          FROM_EMAIL=noreply@civicpulse.local
-          POD_ID=1
-          LOG_LEVEL=info
-          EOF
-
-          cat > .env.media-service <<'EOF'
-          PORT=3005
-          NODE_ENV=test
-          REDIS_URL=redis://redis:6379
-          LOG_LEVEL=info
-          EOF
-
-          cat > .env.gateway <<'EOF'
-          PORT=3000
-          NODE_ENV=test
-          REDIS_URL=redis://redis:6379
-          JWT_SECRET=ci_jwt_secret_for_civicpulse
-          USER_SERVICE_URL=http://user-service:3001
-          COMPLAINT_SERVICE_URL=http://complaint-service:3002
-          ADMIN_SERVICE_URL=http://admin-service:3003
-          NOTIFICATION_SERVICE_URL=http://notification-service:3004
-          MEDIA_SERVICE_URL=http://media-service:3005
-          ALLOWED_ORIGINS=http://localhost:5173
-          LOG_LEVEL=info
-          EOF
-
-          cat > .env.web <<'EOF'
-          NODE_ENV=test
-          PORT=5173
-          EOF
-      - run: docker compose up -d --build
-      - run: bash ./scripts/smoke-test.sh
+          node-version-file: .nvmrc
+      - run: scripts/setup.sh
+      - run: docker compose up -d --build --wait
+      - run: scripts/smoke-test.sh
+      - if: failure()
+        run: docker compose logs --no-color --tail 200
       - if: always()
         run: docker compose down -v

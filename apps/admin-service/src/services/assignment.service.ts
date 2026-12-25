@@ -1,8 +1,13 @@
 import axios from "axios";
-import type { Assignment } from "@prisma/client";
-import { AppError } from "@civicpulse/shared-middleware";
-import { prisma } from "../prisma/client";
-import { publishComplaintAssigned } from "../events/publishers";
+import { AppError, signServiceToken } from "@civicpulse/shared-middleware";
+import { enqueueEvent } from "@civicpulse/shared-redis";
+import type { ComplaintAssignedPayload } from "@civicpulse/shared-types";
+import { prisma, type Assignment } from "../prisma/client";
+
+/** Complaints a department can still work on. SLA violations count exactly these. */
+export const ACTIVE_STATUSES = ["OPEN", "IN_PROGRESS"];
+
+const NEWEST_FIRST = [{ assignedAt: "desc" as const }, { id: "desc" as const }];
 
 export interface ComplaintDetails {
     id: string;
@@ -32,7 +37,7 @@ export async function fetchComplaintDetails(
             `${process.env.COMPLAINT_SERVICE_URL}/api/v1/complaints/${complaintId}`,
             {
                 headers: {
-                    "x-internal-service": "admin-service",
+                    "x-internal-service": signServiceToken("admin-service"),
                     "x-user-id": adminUserId,
                     "x-user-role": "ADMIN",
                     "x-trace-id": traceId,
@@ -77,6 +82,10 @@ export async function assignComplaint(
 ): Promise<Assignment> {
     const complaint = await fetchComplaintDetails(complaintId, adminUserId, traceId);
 
+    if (!ACTIVE_STATUSES.includes(complaint.status)) {
+        throw new AppError(409, `A complaint that is ${complaint.status} cannot be assigned`, "NOT_ASSIGNABLE");
+    }
+
     const department = await prisma.department.findUnique({
         where: { id: departmentId },
     });
@@ -85,27 +94,35 @@ export async function assignComplaint(
         throw new AppError(404, "Department not found", "DEPARTMENT_NOT_FOUND");
     }
 
-    const assignment = await prisma.assignment.create({
-        data: {
-            complaintId,
-            departmentId,
-            assignedBy: adminUserId,
-        },
-    });
+    return prisma.$transaction(async (tx) => {
+        // One assignment per complaint at a time, across all instances. Held until the transaction ends
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${complaintId}))`;
 
-    await publishComplaintAssigned({
-        complaint_id: complaintId,
-        department_id: departmentId,
-        assigned_by: adminUserId,
-        reporter_id: complaint.reporterId,
-    });
+        const current = await tx.assignment.findFirst({ where: { complaintId }, orderBy: NEWEST_FIRST });
+        if (current?.departmentId === departmentId) {
+            throw new AppError(409, "Complaint is already assigned to this department", "ALREADY_ASSIGNED");
+        }
 
-    return assignment;
+        // Earlier rows stay as history: the newest one counts
+        const assignment = await tx.assignment.create({
+            data: { complaintId, departmentId, assignedBy: adminUserId },
+        });
+        const payload: ComplaintAssignedPayload = {
+            complaint_id: complaintId,
+            department_id: departmentId,
+            assigned_by: adminUserId,
+            reporter_id: complaint.reporterId,
+        };
+        await enqueueEvent(tx, { type: "complaint.assigned", origin: "admin-service", key: complaintId, payload });
+        return assignment;
+    });
 }
 
+/** The current assignment of every complaint. */
 export async function listAssignments(): Promise<AssignmentListItem[]> {
     return prisma.assignment.findMany({
-        orderBy: { assignedAt: "desc" },
+        distinct: ["complaintId"],
+        orderBy: NEWEST_FIRST,
         include: {
             department: {
                 select: {

@@ -1,10 +1,11 @@
-import { v4 as uuid } from "uuid";
+import { AppError } from "@civicpulse/shared-middleware";
+import { enqueueEvent } from "@civicpulse/shared-redis";
 import { prisma } from "../prisma/client";
 import { assertValidTransition } from "./status.service";
-import { buildEvent } from "../events/publishers";
-import { ComplaintStatus, Category, Priority } from "@prisma/client";
+import { ComplaintStatus, Category, Priority } from "../prisma/client";
 import type {
     ComplaintCreatedPayload,
+    ListComplaintsQuery,
     StatusChangedPayload,
 } from "@civicpulse/shared-types";
 
@@ -20,12 +21,7 @@ export interface CreateComplaintInput {
     priority?: Priority;
 }
 
-export interface ListComplaintsInput {
-    category?: Category;
-    status?: ComplaintStatus;
-    page: number;
-    limit: number;
-}
+const SERVICE = "complaint-service";
 
 export interface ChangeStatusInput {
     status: ComplaintStatus;
@@ -60,15 +56,12 @@ export async function createComplaint(data: CreateComplaintInput, reporterId: st
             status: complaint.status,
         };
 
-        const event = buildEvent("complaint.created", eventPayload as unknown as Record<string, unknown>);
-
-        await tx.outbox.create({
-            data: {
-                complaintId: complaint.id,
-                eventType: "complaint.created",
-                payload: JSON.stringify(event),
-                published: false,
-            },
+        await enqueueEvent(tx, {
+            type: "complaint.created",
+            origin: SERVICE,
+            key: complaint.id,
+            payload: eventPayload,
+            timestamp: complaint.updatedAt,
         });
 
         return complaint;
@@ -79,21 +72,25 @@ export async function createComplaint(data: CreateComplaintInput, reporterId: st
 // listComplaints
 // ─────────────────────────────────────────────
 
-export async function listComplaints(input: ListComplaintsInput) {
-    const { category, status, page, limit } = input;
-    const skip = (page - 1) * limit;
-
+export async function listComplaints({ category, status, page, limit, cursor }: ListComplaintsQuery) {
     const where = {
         ...(status ? { status } : {}),
         ...(category ? { category } : {}),
     };
 
+    // Not Prisma's cursor: that loses a row when the cursor row has stopped matching the filter
+    const last = cursor ? await prisma.complaint.findUnique({ where: { id: cursor }, select: { createdAt: true } }) : null;
+    if (cursor && !last) throw new AppError(400, "Unknown cursor", "INVALID_CURSOR");
+    const after = last && {
+        OR: [{ createdAt: { lt: last.createdAt } }, { createdAt: last.createdAt, id: { lt: cursor } }],
+    };
+
     const [data, total] = await Promise.all([
         prisma.complaint.findMany({
-            where,
-            skip,
+            where: { ...where, ...after },
+            skip: after ? 0 : (page - 1) * limit,
             take: limit,
-            orderBy: { createdAt: "desc" },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         }),
         prisma.complaint.count({ where }),
     ]);
@@ -113,7 +110,7 @@ export async function getMyComplaints(reporterId: string, page: number, limit: n
             where: { reporterId },
             skip,
             take: limit,
-            orderBy: { createdAt: "desc" },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         }),
         prisma.complaint.count({ where: { reporterId } }),
     ]);
@@ -152,15 +149,16 @@ export async function changeStatus(
         // 2. Guard: validate transition
         assertValidTransition(complaint.status, input.status);
 
-        // 3. Update status
-        const updated = await tx.complaint.update({
-            where: { id },
-            data: { status: input.status },
-            include: {
-                history: { orderBy: { changedAt: "asc" } },
-                mediaRefs: true,
-            },
+        // 3. Update, only if nobody else changed the status since step 1.
+        // The time always moves forward, even between instances whose clocks differ: readers order changes by it.
+        const updatedAt = new Date(Math.max(Date.now(), complaint.updatedAt.getTime() + 1));
+        const { count } = await tx.complaint.updateMany({
+            where: { id, status: complaint.status },
+            data: { status: input.status, updatedAt },
         });
+        if (count === 0) {
+            throw new AppError(409, "The status was changed by someone else. Reload and try again.", "STATUS_CONFLICT");
+        }
 
         // 4. Append StatusHistory row (in same transaction)
         await tx.statusHistory.create({
@@ -182,32 +180,21 @@ export async function changeStatus(
             changed_by: changedBy,
             reason: input.reason,
         };
-
-        const event = buildEvent(
-            "complaint.status_changed",
-            eventPayload as unknown as Record<string, unknown>
-        );
-
-        await tx.outbox.create({
-            data: {
-                complaintId: id,
-                eventType: "complaint.status_changed",
-                payload: JSON.stringify(event),
-                published: false,
-            },
+        await enqueueEvent(tx, {
+            type: "complaint.status_changed",
+            origin: SERVICE,
+            key: id,
+            payload: eventPayload,
+            timestamp: updatedAt,
         });
 
-        return updated;
-    });
-}
-
-// ─────────────────────────────────────────────
-// getComplaintHistory
-// ─────────────────────────────────────────────
-
-export async function getComplaintHistory(complaintId: string) {
-    return prisma.statusHistory.findMany({
-        where: { complaintId },
-        orderBy: { changedAt: "asc" },
+        // 6. Read last, so the answer includes this change
+        return tx.complaint.findUnique({
+            where: { id },
+            include: {
+                history: { orderBy: { changedAt: "asc" } },
+                mediaRefs: true,
+            },
+        });
     });
 }

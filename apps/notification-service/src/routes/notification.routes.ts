@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { internalAuth } from "../middleware/internal-auth";
+import { requireService } from "@civicpulse/shared-middleware";
 import {
     getMyNotificationsHandler,
     markNotificationReadHandler,
@@ -9,7 +9,7 @@ import {
 
 const router = Router();
 
-router.use(internalAuth);
+router.use(requireService("gateway"));
 
 router.get("/me", getMyNotificationsHandler);
 router.patch("/:id/read", markNotificationReadHandler);

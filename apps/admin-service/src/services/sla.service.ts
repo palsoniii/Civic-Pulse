@@ -1,5 +1,5 @@
 import { prisma } from "../prisma/client";
-import { fetchComplaintDetails } from "./assignment.service";
+import { ACTIVE_STATUSES } from "./assignment.service";
 
 export interface SlaViolation {
     complaintId: string;
@@ -9,53 +9,42 @@ export interface SlaViolation {
     hoursOverdue: number;
 }
 
-export async function getSlaViolations(adminUserId: string, traceId: string): Promise<SlaViolation[]> {
-    const [rules, assignments] = await Promise.all([
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * Assigned complaints that are still being worked on and past their limit.
+ * The clock runs from the first assignment, so passing a complaint on does not reset it.
+ */
+export async function getSlaViolations(now = Date.now()): Promise<SlaViolation[]> {
+    const [rules, assignments, complaints] = await Promise.all([
         prisma.slaRule.findMany(),
-        prisma.assignment.findMany({
-            orderBy: { assignedAt: "desc" },
-        }),
+        prisma.assignment.findMany({ orderBy: [{ assignedAt: "asc" }, { id: "asc" }] }),
+        prisma.complaintView.findMany({ where: { status: { in: ACTIVE_STATUSES } } }),
     ]);
+    const complaintsById = new Map(complaints.map((complaint) => [complaint.id, complaint]));
+    const hoursByRule = new Map(rules.map((rule) => [`${rule.category}/${rule.priority}`, rule.resolutionHours]));
 
-    const complaintCache = new Map<string, Awaited<ReturnType<typeof fetchComplaintDetails>>>();
-    const violations: SlaViolation[] = [];
-
-    for (const assignment of assignments) {
-        let complaint = complaintCache.get(assignment.complaintId);
-
-        if (!complaint) {
-            complaint = await fetchComplaintDetails(assignment.complaintId, adminUserId, traceId);
-            complaintCache.set(assignment.complaintId, complaint);
-        }
-
-        if (complaint.status !== "IN_PROGRESS") {
-            continue;
-        }
-
-        const rule = rules.find(
-            (candidate) =>
-                candidate.category === complaint.category && candidate.priority === complaint.priority
-        );
-
-        if (!rule) {
-            continue;
-        }
-
-        const elapsedMs = Date.now() - assignment.assignedAt.getTime();
-        const limitMs = rule.resolutionHours * 60 * 60 * 1000;
-
-        if (elapsedMs <= limitMs) {
-            continue;
-        }
-
-        violations.push({
-            complaintId: assignment.complaintId,
-            departmentId: assignment.departmentId,
-            assignedAt: assignment.assignedAt,
-            resolutionHours: rule.resolutionHours,
-            hoursOverdue: Number(((elapsedMs - limitMs) / (60 * 60 * 1000)).toFixed(2)),
-        });
+    const byComplaint = new Map<string, { firstAssignedAt: Date; departmentId: string }>();
+    for (const { complaintId, departmentId, assignedAt } of assignments) {
+        const firstAssignedAt = byComplaint.get(complaintId)?.firstAssignedAt ?? assignedAt;
+        byComplaint.set(complaintId, { firstAssignedAt, departmentId });
     }
 
+    const violations: SlaViolation[] = [];
+    for (const [complaintId, { firstAssignedAt, departmentId }] of byComplaint) {
+        const complaint = complaintsById.get(complaintId);
+        const resolutionHours = complaint && hoursByRule.get(`${complaint.category}/${complaint.priority}`);
+        if (resolutionHours === undefined) continue;
+
+        const hoursOverdue = (now - firstAssignedAt.getTime()) / HOUR_MS - resolutionHours;
+        if (hoursOverdue <= 0) continue;
+        violations.push({
+            complaintId,
+            departmentId,
+            assignedAt: firstAssignedAt,
+            resolutionHours,
+            hoursOverdue: Number(hoursOverdue.toFixed(2)),
+        });
+    }
     return violations;
 }

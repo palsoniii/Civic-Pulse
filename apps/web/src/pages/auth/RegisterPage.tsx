@@ -30,7 +30,7 @@ export function RegisterPage() {
     try {
       await registerUser(values);
       toast.success('Account created. Please sign in.');
-      navigate('/login', { replace: true });
+      void navigate('/login', { replace: true });
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??

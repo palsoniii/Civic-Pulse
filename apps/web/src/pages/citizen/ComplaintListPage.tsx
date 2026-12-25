@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { ComplaintCard } from '@/components/complaints/ComplaintCard';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
-import { Button } from '@/components/ui/Button';
+import { Pager } from '@/components/ui/Pager';
 import { FullPageSpinner } from '@/components/ui/Spinner';
 import { EmptyState } from '@/components/ui/EmptyState';
 import type { ComplaintStatus, ComplaintCategory } from '@/types';
@@ -42,8 +42,6 @@ export function ComplaintListPage() {
   const filteredComplaints = (complaints ?? []).filter((complaint) =>
     !search || complaint.id.toLowerCase().includes(search.trim().toLowerCase())
   );
-  const hasPrev = page > 1;
-  const hasNext = (complaints?.length ?? 0) >= 20;
 
   return (
     <div>
@@ -59,14 +57,20 @@ export function ComplaintListPage() {
           <Select
             options={statusOptions}
             value={status}
-            onChange={(e) => setStatus(e.target.value as ComplaintStatus | '')}
+            onChange={(e) => {
+              setStatus(e.target.value as ComplaintStatus | '');
+              setPage(1);
+            }}
           />
         </div>
         <div className="w-48">
           <Select
             options={categoryOptions}
             value={category}
-            onChange={(e) => setCategory(e.target.value as ComplaintCategory | '')}
+            onChange={(e) => {
+              setCategory(e.target.value as ComplaintCategory | '');
+              setPage(1);
+            }}
           />
         </div>
         <div className="min-w-[240px] flex-1">
@@ -83,23 +87,13 @@ export function ComplaintListPage() {
       ) : !filteredComplaints.length ? (
         <EmptyState title="No complaints found" description="Try adjusting your filters." />
       ) : (
-        <>
-          <div className="flex flex-col gap-3">
-            {filteredComplaints.map((c) => (
-              <ComplaintCard key={c.id} complaint={c} />
-            ))}
-          </div>
-          <div className="mt-6 flex items-center justify-end gap-3">
-            <Button type="button" variant="outline" disabled={!hasPrev} onClick={() => setPage((value) => value - 1)}>
-              Previous
-            </Button>
-            <span className="text-sm text-gray-500">Page {page}</span>
-            <Button type="button" variant="outline" disabled={!hasNext} onClick={() => setPage((value) => value + 1)}>
-              Next
-            </Button>
-          </div>
-        </>
+        <div className="flex flex-col gap-3">
+          {filteredComplaints.map((c) => (
+            <ComplaintCard key={c.id} complaint={c} />
+          ))}
+        </div>
       )}
+      {!isLoading && <Pager page={page} count={complaints?.length ?? 0} onChange={setPage} />}
     </div>
   );
 }

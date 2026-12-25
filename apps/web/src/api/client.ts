@@ -1,8 +1,11 @@
 import axios from 'axios';
-import { useAuthStore } from '@/stores/auth.store';
+import { useAuthStore, type AuthUser } from '@/stores/auth.store';
+
+// Same origin: nginx (or vite, in development) passes /api on, so one build works everywhere
+const baseURL = '/api/v1';
 
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1',
+  baseURL,
   withCredentials: true, // required — sends refresh token cookie
 });
 
@@ -15,62 +18,89 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-// ── Response interceptor: 401 → refresh → retry once ─────────────────────
-let isRefreshing = false;
-let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
-
-function processQueue(error: unknown, token: string | null = null) {
-  failedQueue.forEach(({ resolve, reject }) => {
-    if (error) {
-      reject(error);
-    } else {
-      resolve(token!);
-    }
-  });
-  failedQueue = [];
+// ── Session refresh ───────────────────────────────────────────────────────
+interface Session {
+  accessToken: string;
+  user: AuthUser;
 }
 
+let refreshing: Promise<Session> | null = null;
+
+/** Uses the refresh cookie. Callers in this tab share one request; other tabs wait their turn. */
+function refreshSession(): Promise<Session> {
+  const send = async () =>
+    (
+      await axios.post<Session>(`${baseURL}/users/refresh`, {}, {
+        withCredentials: true,
+        // keepalive: if the page is closed or reloaded meanwhile, the browser still stores the new cookie
+        adapter: 'fetch',
+        fetchOptions: { keepalive: true },
+      })
+    ).data;
+
+  const request = async () => {
+    try {
+      return await send();
+    } catch (error) {
+      // Another page load just used this token; its new cookie is about to arrive
+      if (!axios.isAxiosError(error) || error.response?.data?.code !== 'TOKEN_ROTATED') throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return send();
+    }
+  };
+
+  refreshing ??= (async () =>
+    // Each refresh token works once, so two tabs must not send the same one.
+    // Browsers only offer locks on https and localhost.
+    typeof navigator !== 'undefined' && 'locks' in navigator
+      ? await navigator.locks.request('civic-refresh', request)
+      : await request()
+  )().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+/** Call once on page load: signs the user back in if they still have a session. */
+export async function restoreSession(): Promise<void> {
+  window.localStorage.removeItem('civic-auth'); // tokens stored by older versions
+  try {
+    const { user, accessToken } = await refreshSession();
+    if (!useAuthStore.getState().isAuthenticated) useAuthStore.getState().setAuth(user, accessToken);
+  } catch {
+    useAuthStore.setState({ isRestoring: false });
+  }
+}
+
+// ── Response interceptor: 401 → refresh → retry once ─────────────────────
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config as typeof error.config & { _retry?: boolean };
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
-        return new Promise<string>((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        }).then((token) => {
-          originalRequest.headers.Authorization = `Bearer ${token}`;
-          return apiClient(originalRequest);
-        });
-      }
+    // A 401 from login/register/refresh means bad credentials, not an expired token
+    const isAuthRequest = /\/users\/(login|register|refresh)$/.test(originalRequest?.url ?? '');
 
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      try {
-        const { data } = await axios.post(
-          `${import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1'}/users/refresh`,
-          {},
-          { withCredentials: true }
-        );
-        const newToken: string = data.accessToken;
-        const currentUser = useAuthStore.getState().user!;
-        useAuthStore.getState().setAuth(currentUser, newToken);
-        processQueue(null, newToken);
-        originalRequest.headers.Authorization = `Bearer ${newToken}`;
-        return apiClient(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
-        useAuthStore.getState().clearAuth();
-        window.location.href = '/login';
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
-      }
+    if (error.response?.status !== 401 || originalRequest._retry || isAuthRequest) {
+      return Promise.reject(error);
     }
 
-    return Promise.reject(error);
+    originalRequest._retry = true;
+    const askedBy = useAuthStore.getState().user?.id;
+    try {
+      const { user, accessToken } = await refreshSession();
+      useAuthStore.getState().setAuth(user, accessToken);
+    } catch (refreshError) {
+      // Only a refused refresh ends the session; an outage does not
+      if (axios.isAxiosError(refreshError) && refreshError.response?.status === 401) {
+        useAuthStore.getState().clearAuth();
+        window.location.href = '/login';
+      }
+      return Promise.reject(refreshError);
+    }
+    // Someone else signed in from another tab: this request was not theirs
+    if (askedBy && askedBy !== useAuthStore.getState().user?.id) return Promise.reject(error);
+    return apiClient(originalRequest);
   }
 );
 

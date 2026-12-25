@@ -4,16 +4,16 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "node ../../node_modules/typescript/bin/tsc",
-    "dev": "node ../../node_modules/typescript/bin/tsc --watch",
-    "lint": "node ../../node_modules/typescript/bin/tsc --noEmit"
+    "build": "tsc",
+    "dev": "tsc --watch --preserveWatchOutput",
+    "lint": "tsc --noEmit && eslint .",
+    "test": "../../scripts/test.sh packages/shared-redis"
   },
   "dependencies": {
     "@civicpulse/shared-types": "*",
     "ioredis": "^5.3.2"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
     "typescript": "^5.4.0"
   }
 }

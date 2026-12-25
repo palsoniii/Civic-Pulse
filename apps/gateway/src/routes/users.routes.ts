@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { Request, Response, NextFunction } from "express";
 import { createRedisClient } from "@civicpulse/shared-redis";
 import { authMiddleware } from "../middleware/auth.middleware";
-import { rateLimitMiddleware } from "../middleware/ratelimit.middleware";
+import { limitLoginPerAccount, limitPerIp, limitPerUser } from "../middleware/ratelimit.middleware";
 import { services } from "../config/services";
 import { createServiceProxy } from "./proxy.utils";
 
@@ -11,6 +11,7 @@ const redis = createRedisClient();
 
 /**
  * User-service proxy rules:
+ *   Public routes are rate limited per IP; login also per account.
  *   POST /register  → public (no auth)
  *   POST /login     → public (no auth)
  *   POST /refresh   → public (uses httpOnly cookie — no Bearer token)
@@ -40,12 +41,13 @@ async function revokeAccessToken(
 }
 
 // ── Public routes (no auth) ───────────────────────────────────────────────────
-router.post("/register", proxy);
-router.post("/login", proxy);
-router.post("/refresh", proxy);
-router.post("/logout", authMiddleware, rateLimitMiddleware(), revokeAccessToken, proxy);
+const FIFTEEN_MINUTES = 15 * 60;
+router.post("/register", limitPerIp("register", 20, FIFTEEN_MINUTES), proxy);
+router.post("/login", limitPerIp("login", 60, FIFTEEN_MINUTES), limitLoginPerAccount, proxy);
+router.post("/refresh", limitPerIp("refresh", 60, 60), proxy);
+router.post("/logout", authMiddleware, limitPerUser, revokeAccessToken, proxy);
 
 // ── Protected routes ──────────────────────────────────────────────────────────
-router.use(authMiddleware, rateLimitMiddleware(), proxy);
+router.use(authMiddleware, limitPerUser, proxy);
 
 export default router;

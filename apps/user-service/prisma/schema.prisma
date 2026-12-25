@@ -7,6 +7,7 @@ datasource db {
 
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/client"
 }
 
 // Enums
@@ -38,14 +39,35 @@ model RefreshToken {
   user      User     @relation(fields: [userId], references: [id])
   expiresAt DateTime
   revoked   Boolean  @default(false)
+  revokedAt DateTime?
   family    String
   createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([family])
 }
 
+// Unused: notification-service owns preferences. Kept because this release only adds to the database.
 model UserPreference {
   userId       String  @id
   user         User    @relation(fields: [userId], references: [id])
   emailEnabled Boolean @default(true)
   smsEnabled   Boolean @default(false)
   pushEnabled  Boolean @default(true)
+}
+
+// Events waiting to be published. Written in the same transaction as the change they describe.
+model Outbox {
+  id          String    @id @default(uuid())
+  // Order of writing. Events with the same key are published in this order
+  seq         BigInt    @default(autoincrement())
+  key         String
+  eventType   String
+  payload     String
+  published   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  // Outbox_unpublished_idx covers unpublished rows by key and seq. Prisma cannot express partial indexes
+  @@index([publishedAt])
 }

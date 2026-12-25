@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/Button';
 import type { ComplaintCategory, Priority } from '@/types';
 
 const schema = z.object({
-  category: z.enum(['POTHOLE', 'GARBAGE', 'WATER_LEAK', 'STREETLIGHT', 'OTHER']),
+  category: z.enum(['POTHOLE', 'GARBAGE', 'WATER_LEAK', 'STREETLIGHT', 'OTHER'], 'Please select a category'),
   description: z.string().min(20, 'Description must be at least 20 characters').max(1000),
   lat: z.coerce.number().min(-90).max(90),
   lng: z.coerce.number().min(-180).max(180),
@@ -48,7 +48,7 @@ export function ComplaintFormPage() {
     setValue,
     formState: { errors },
     setError,
-  } = useForm<FormValues>({
+  } = useForm<z.input<typeof schema>, unknown, FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { priority: 'MEDIUM' },
   });
@@ -63,7 +63,7 @@ export function ComplaintFormPage() {
         priority: values.priority as Priority | undefined,
       });
       toast.success('Complaint submitted successfully.');
-      navigate(`/complaints/${complaint.id}`);
+      void navigate(`/complaints/${complaint.id}`);
     } catch {
       setError('root', { message: 'Failed to submit complaint. Please try again.' });
     }
@@ -106,7 +106,7 @@ export function ComplaintFormPage() {
                 options={categoryOptions}
                 placeholder="Select a category"
                 error={errors.category?.message}
-                value={field.value}
+                value={field.value ?? ''}
                 onChange={field.onChange}
               />
             )}

@@ -21,9 +21,6 @@ export const authApi = {
 
   logout: () => apiClient.post('/users/logout'),
 
-  refresh: () =>
-    apiClient.post<{ accessToken: string }>('/users/refresh'),
-
   getProfile: (userId: string) =>
     apiClient.get<User>(`/users/${userId}/profile`),
 };

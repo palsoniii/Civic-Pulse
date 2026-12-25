@@ -14,7 +14,7 @@ import { FullPageSpinner } from '@/components/ui/Spinner';
 import { formatCategory } from '@/utils/formatStatus';
 
 const schema = z.object({
-  departmentId: z.string().min(1, 'Please select a department'),
+  departmentId: z.string('Please select a department').min(1, 'Please select a department'),
 });
 
 type FormValues = z.infer<typeof schema>;
@@ -47,8 +47,8 @@ export function AssignmentPage() {
       return data;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['complaints'] });
-      navigate('/admin/complaints');
+      void qc.invalidateQueries({ queryKey: ['complaints'] });
+      void navigate('/admin/complaints');
     },
   });
 
@@ -121,7 +121,7 @@ export function AssignmentPage() {
                   options={deptOptions}
                   placeholder="Select a department"
                   error={errors.departmentId?.message}
-                  value={field.value}
+                  value={field.value ?? ''}
                   onChange={field.onChange}
                 />
               )}

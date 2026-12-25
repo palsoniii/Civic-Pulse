@@ -47,7 +47,7 @@ The domain model enforces a strict complaint lifecycle state machine (`OPEN → 
 
 ## Architecture
 
-A single public entry point (the gateway) fronts five isolated backend services, each owning its own database. The gateway is the only trust boundary: it verifies the JWT, strips the raw `Authorization` header, and injects trusted internal headers (`x-user-id`, `x-user-role`, `x-internal-service`) before proxying — downstream services never see a raw token, they just check that the request came from the gateway.
+A single public entry point (the gateway) fronts five isolated backend services, each owning its own database. The gateway verifies the JWT, strips the raw `Authorization` header, and injects the user (`x-user-id`, `x-user-role`) and a short-lived signed service token before proxying. Downstream services never see the raw user token. They verify the service token, then check roles and ownership themselves.
 
 ```mermaid
 flowchart LR
@@ -63,19 +63,19 @@ flowchart LR
     CS --> PGC[("postgres-complaints")]
     AS --> PGA[("postgres-admin")]
     NS --> PGN[("postgres-notifications")]
-    MS -.->|"wired, not implemented"| MinIO[("MinIO")]
 ```
 
-Async work is decoupled from the write path via Redis Streams, using a consumer-group model with idempotency keys and stale-message reclaim (`XAUTOCLAIM`). Complaint events are published through a transactional **outbox** table, so event delivery can never drift from what was actually committed to the database.
+Async work is decoupled from the write path via Redis Streams. Every service writes its events to a transactional **outbox** table together with the change itself, so a committed change always has its event. Events are published at least once and take effect once: consumers record each event in the same transaction as its effect. Failed events are retried 8 times over about 20 minutes, then moved to a dead-letter stream, from where they can be replayed.
 
 ```mermaid
 flowchart LR
-    US2["user-service"] -->|"user.registered"| UE[("user:events")]
-    CS2["complaint-service\n(outbox worker, polls 500ms)"] -->|"complaint.created\nstatus changed"| CE[("complaints:events")]
-    AS2["admin-service"] -->|"complaint.assigned"| CE
+    US2["user-service\n(outbox)"] -->|"user.registered\nuser.updated"| UE[("user:events")]
+    CS2["complaint-service\n(outbox)"] -->|"complaint.created\nstatus changed"| CE[("complaints:events")]
+    AS2["admin-service\n(outbox)"] -->|"complaint.assigned"| CE
 
     UE --> NSc["notification-service\n(notification-user-group)"]
     CE --> NSc2["notification-service\n(notification-group)"]
+    CE --> ASc["admin-service\n(admin-projection-group)"]
 
     ME[("media:events")] -. "media.uploaded\n(no producer yet — media-service is a stub)" .-> CSc["complaint-service\n(media-link-group)"]
 ```
@@ -84,9 +84,12 @@ flowchart LR
 
 | Decision | Why |
 |---|---|
-| Gateway strips raw `Authorization` header, injects trusted internal headers | Downstream services never see raw JWTs — trust boundary sits at the gateway |
-| Outbox pattern for complaint events | Guarantees event publication is consistent with the DB write, not a separate fire-and-forget call |
-| Redis-backed JWT ID revocation + hashed refresh token rotation | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
+| Gateway strips client-sent identity headers and the raw `Authorization` header, then injects its own with a signed service token | Downstream services never see raw JWTs — trust boundary sits at the gateway |
+| [Outbox](docs/adr/0001-outbox.md) in every service that emits events | A committed change always has its event, even if Redis is down at that moment |
+| [Signed service tokens](docs/adr/0002-service-identity.md) | A caller inside the network cannot pose as the gateway. Also lists what still works when Redis is down |
+| [Retries and dead letters](docs/adr/0003-event-retries.md) | A failed event is not lost, and a repeated one changes nothing |
+| [API and workers can run apart](docs/adr/0004-api-worker-split.md) | A new version can take traffic before it handles events |
+| Redis-backed JWT ID revocation + single-use, hashed refresh tokens | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
 ## Database Design
@@ -94,12 +97,11 @@ flowchart LR
 Each service owns its schema outright — there are **no cross-database foreign keys**. Services that need to reference another service's entity (e.g. a complaint's `reporterId`, an assignment's `departmentId`) store the ID as a plain string and resolve it via API calls, not a DB-level join. This is the standard database-per-service trade-off: strong domain isolation in exchange for giving up referential integrity across boundaries.
 
 <details>
-<summary><strong>user-service</strong> — auth, sessions, notification preferences</summary>
+<summary><strong>user-service</strong> — auth, sessions</summary>
 
 ```mermaid
 erDiagram
     USER ||--o{ REFRESH_TOKEN : has
-    USER ||--|| USER_PREFERENCE : has
 
     USER {
         string id PK
@@ -118,12 +120,15 @@ erDiagram
         boolean revoked
         string family
         datetime createdAt
+        datetime revokedAt
     }
-    USER_PREFERENCE {
-        string userId PK
-        boolean emailEnabled
-        boolean smsEnabled
-        boolean pushEnabled
+    OUTBOX {
+        string id PK
+        bigint seq "order of writing"
+        string key "events with one key stay in order"
+        string eventType
+        string payload
+        boolean published
     }
 ```
 </details>
@@ -134,7 +139,6 @@ erDiagram
 ```mermaid
 erDiagram
     COMPLAINT ||--o{ STATUS_HISTORY : has
-    COMPLAINT ||--o{ ASSIGNMENT : has
     COMPLAINT ||--o{ MEDIA_REF : has
     COMPLAINT ||--o{ OUTBOX : emits
 
@@ -159,13 +163,6 @@ erDiagram
         string reason
         datetime changedAt
     }
-    ASSIGNMENT {
-        string id PK
-        string complaintId FK
-        string departmentId "admin-service Department.id — no FK"
-        string assignedBy
-        datetime assignedAt
-    }
     MEDIA_REF {
         string id PK
         string complaintId FK
@@ -175,11 +172,11 @@ erDiagram
     }
     OUTBOX {
         string id PK
+        bigint seq "order of writing"
+        string key "the complaint id"
         string eventType
-        string payload "JSON string"
+        string payload
         boolean published
-        datetime createdAt
-        datetime publishedAt
     }
 ```
 </details>
@@ -212,6 +209,12 @@ erDiagram
         string assignedBy
         datetime assignedAt
     }
+    COMPLAINT_VIEW {
+        string id PK "copy of the complaint, built from events"
+        string category
+        string priority
+        string status
+    }
     SLA_RULE {
         string id PK
         string category
@@ -220,11 +223,11 @@ erDiagram
     }
 ```
 
-Note: `Assignment` exists in **both** complaint-service and admin-service — each service keeps its own record of the same real-world fact for its own querying needs, correlated by `complaintId`/`departmentId` rather than a shared table.
+It also has an `Outbox` table like the ones above. Assignments live only here: the `Assignment` table in complaint-service is not used, and is kept because releases only add to databases.
 </details>
 
 <details>
-<summary><strong>notification-service</strong> — notification log, delivery preferences</summary>
+<summary><strong>notification-service</strong> — notifications, preferences, contact details</summary>
 
 ```mermaid
 erDiagram
@@ -238,6 +241,14 @@ erDiagram
         string errorMessage
         datetime sentAt
         boolean read
+        int attempts
+        datetime nextAttemptAt
+    }
+    CONTACT {
+        string userId PK "copy of the address, kept up to date by events"
+        string email
+        string phone
+        datetime updatedAt
     }
     NOTIFICATION_PREFERENCE {
         string userId PK "user-service User.id — no FK"
@@ -251,22 +262,22 @@ erDiagram
 ## Features
 
 - **Auth** — register/login/refresh/logout, bcrypt password hashing, JWT access tokens with Redis-backed revocation, HTTP-only rotating refresh-token cookies, role-based access (`CITIZEN`, `ADMIN`, `SUPERADMIN`)
-- **Complaints** — creation with geolocation, category, and priority; filtered/paginated listing; per-user history; state-machine-guarded status transitions; Redis-cached reads with invalidation on write
-- **Admin** — department CRUD, complaint assignment (validated against complaint-service), dashboard summary, SLA violation detection by comparing assignment age to category/priority SLA rules
-- **Notifications** — event-driven consumption of `user:events` and `complaints:events`, in-app notification log, email via `nodemailer` (Ethereal test accounts outside production), SMS as a console stub, per-user preference management
-- **Media** — service scaffolded with health/readiness checks and MinIO wired in docker-compose; upload routes not yet implemented (see [Known Limitations](#known-limitations))
+- **Complaints** — creation with geolocation, category, and priority; filtered/paginated listing; per-user history; state-machine-guarded status transitions; Redis-cached reads that show a change at once
+- **Admin** — creating and listing departments; assigning open complaints, or moving them to another department; dashboard summary; SLA violations, counted from the first assignment
+- **Notifications** — event-driven consumption of `user:events` and `complaints:events`, in-app notification log, email via `nodemailer` with retries (Ethereal test accounts outside production), SMS as a console stub, per-user preference management
+- **Media** — service scaffolded with health checks; upload routes not yet implemented (see [Known Limitations](#known-limitations))
 - **Frontend** — React + Vite SPA covering citizen and admin flows: login/register, complaint list/detail/form, admin dashboard, SLA violations view
 
 ## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, Vite 5, TypeScript, React Router, TanStack Query, Zustand, Tailwind CSS |
-| Backend | Node.js, Express 4, TypeScript, Zod |
+| Frontend | React 19, Vite 6, TypeScript, React Router, TanStack Query, Zustand, Tailwind CSS |
+| Backend | Node.js 24, Express 4, TypeScript, Zod |
 | Data | PostgreSQL 15, Prisma 5 |
 | Messaging / Cache | Redis 7, Redis Streams, ioredis |
 | Auth | jsonwebtoken, bcrypt |
-| Infra | Docker, Docker Compose, MinIO, Adminer |
+| Infra | Docker, Docker Compose, nginx, Adminer |
 | Monorepo | npm workspaces + Turborepo |
 
 ## Repository Structure
@@ -278,68 +289,95 @@ apps/
   complaint-service/     Complaint lifecycle, status history, outbox
   admin-service/         Departments, assignment, dashboard, SLA detection
   notification-service/  Notification logs, preferences, stream consumers
-  media-service/         Health/readiness only — routes stubbed
+  media-service/         Health checks only — routes stubbed
   web/                   Vite + React frontend
 
 packages/
   shared-types/          Shared enums, Zod schemas, API/event contracts
-  shared-middleware/     Logging, error handling, validation middleware
-  shared-redis/          Redis client and stream helpers
-  ui/                    Shared React UI components
-  eslint-config/ typescript-config/   Shared tooling config
+  shared-middleware/     Logging, errors, validation, service tokens, start and shutdown
+  shared-redis/          Redis clients, outbox, event consumers
 
-infra/docker/            Per-service Dockerfiles
-scripts/                 Seed data, smoke tests
-docker-compose.yml       Full local stack (Postgres x4, Redis, MinIO, Adminer, all services)
+e2e/                     Two of every service, tested together
+infra/docker/            One Dockerfile for all services, one for web
+scripts/                 Setup, tests, seed data
+docs/                    Audit report and decision records
+docker-compose.yml       Full stack (Postgres x4, Redis, Adminer, all services)
+docker-compose.dev.yml   The same, running your working copy
 ```
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js (npm `10.9.4`, per root `packageManager`)
-- Docker + Docker Compose
+- Docker with Docker Compose 2.24 or newer
+- Node.js 24 (see `.nvmrc`), only for running tests or services outside Docker
 
 ### Setup
 
 ```bash
 git clone https://github.com/palsoniii/Civic-Pulse.git
 cd Civic-Pulse
-npm install
-docker compose up --build
+scripts/setup.sh
+docker compose up -d --build --wait
 ```
 
-This starts all four Postgres instances, Redis, MinIO, Adminer, all five backend services, the gateway, and the web app. Gateway on `:3000`, web on `:5173`, Adminer on `:8080`.
+`scripts/setup.sh` writes `.env` with new random secrets. It never changes a file that exists.
+
+| What | Where |
+|---|---|
+| Web app | http://localhost:5173 |
+| API | http://localhost:3000 |
+| Database viewer (Adminer) | http://localhost:8080 |
+
+Everything listens on your own machine only. If the checkout already has databases from an older version, keep the password they were created with: put it in `.env` as `POSTGRES_PASSWORD`.
+
+Accounts you register are citizens. To make one an admin:
+
+```bash
+docker compose exec postgres-users psql -U civicpulse -d users_db -c "UPDATE \"User\" SET role='ADMIN' WHERE email='you@example.com'"
+```
+
+Then sign in again.
 
 ## Environment Variables
 
-Each service reads its own `.env`; see the corresponding `.env.example` in each `apps/<service>` directory, or the root `.env.example` used by Docker Compose. Consolidated required variables:
+Docker Compose reads one file, `.env` in the root ([.env.example](.env.example)). Services started with `npm run dev` read `apps/<service>/.env`. `scripts/setup.sh` creates both.
 
 | Service | Required | Notes |
 |---|---|---|
-| gateway | `REDIS_URL`, `JWT_SECRET` (≥16 chars), `USER_SERVICE_URL`, `COMPLAINT_SERVICE_URL`, `ADMIN_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `MEDIA_SERVICE_URL` | `PORT` defaults `3000`, `ALLOWED_ORIGINS` defaults `http://localhost:5173` |
-| user-service | `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (≥16 chars) | `JWT_EXPIRY` defaults `15m` |
-| complaint-service | `DATABASE_URL`, `REDIS_URL` | `PORT` defaults `3002` |
-| admin-service | `DATABASE_URL`, `REDIS_URL`, `COMPLAINT_SERVICE_URL` | `PORT` defaults `3003` |
-| notification-service | `DATABASE_URL`, `REDIS_URL` | SMTP vars default to Ethereal test config |
+| gateway | `REDIS_URL`, `JWT_SECRET` (≥16 chars), `INTERNAL_AUTH_SECRET`, `USER_SERVICE_URL`, `COMPLAINT_SERVICE_URL`, `ADMIN_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `MEDIA_SERVICE_URL` | `PORT` defaults `3000`, `ALLOWED_ORIGINS` defaults `http://localhost:5173`, `TRUST_PROXY` defaults `0`, `UPSTREAM_TIMEOUT_MS` defaults `10000` |
+| user-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `JWT_SECRET` (≥16 chars) | `PORT` defaults `3001`, `JWT_EXPIRY` defaults `15m` |
+| complaint-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET` | `PORT` defaults `3002` |
+| admin-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `COMPLAINT_SERVICE_URL` | `PORT` defaults `3003` |
+| notification-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET` | `PORT` defaults `3004`. In production set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `FROM_EMAIL` |
 | media-service | `REDIS_URL` | `PORT` defaults `3005` |
+
+- `INTERNAL_AUTH_SECRET` (≥32 chars) must be the same in every service that lists it. It signs the short-lived tokens services use to recognise each other.
+- `RUN_MODE` is `api`, `worker` or `both` (default) for every service. See [ADR 4](docs/adr/0004-api-worker-split.md).
+- `SHUTDOWN_DRAIN_MS` (default 2000) and `SHUTDOWN_DEADLINE_MS` (default 15000) control stopping. Give containers longer than the deadline before they are killed.
+- The web image needs only `GATEWAY_URL`. The browser calls `/api` on the web app's own address, so one image works everywhere. `ALLOWED_ORIGINS` is only for web apps on another address.
+- `TRUST_PROXY` is the number of reverse proxies in front of the gateway. Too low and everyone behind the proxy shares one rate limit; too high and clients can fake their address.
 
 All services default `LOG_LEVEL=info` and `NODE_ENV=development` if unset.
 
 ## Running the Services
 
 ```bash
-# Everything, via Turborepo
+npm ci
+
+# Everything in Docker, restarting when you change a file
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
+# Or on your machine: databases in Docker, services outside
+docker compose up -d --wait postgres-users postgres-complaints postgres-admin postgres-notifications redis
 npm run dev
 
-# One service
-npm run dev --workspace=<workspace-name>
-
-# Build / lint / test
+# Checks
 npm run build
 npm run lint
-npm run test
-npm run test:integration   # runs scripts/smoke-test.sh
+npm test                    # unit and integration tests. Needs Docker: uses its own Postgres and Redis
+npm run test:e2e            # two of every service: whole flow, permissions, replacing, killing, Redis restart
+npm run test:smoke          # against the running stack
 ```
 
 Services with Prisma schemas (`user-service`, `complaint-service`, `admin-service`, `notification-service`) also expose:
@@ -347,8 +385,26 @@ Services with Prisma schemas (`user-service`, `complaint-service`, `admin-servic
 ```bash
 npm run prisma:generate --workspace=<workspace-name>
 npm run prisma:migrate --workspace=<workspace-name>
-npm run db:seed --workspace=apps/admin-service       # and complaint-service
+npm run db:migrate --workspace=<workspace-name>      # what the *-migrate containers run
+npm run db:seed                                      # demo complaints, departments, SLA rules
 ```
+
+### Updating a running installation
+
+```bash
+docker compose up -d --build --wait
+```
+
+This runs the new migrations, then replaces the services, with a short gap. To update without a gap, run two stacks side by side as described in [ADR 4](docs/adr/0004-api-worker-split.md).
+
+**Once, for data from before December 2026,** copy existing users and complaints to the services that now keep their own copy. Until then those users get no email, and the dashboard misses older complaints:
+
+```bash
+docker compose exec user-service node dist/scripts/publish-contacts.js
+docker compose exec admin-service node dist/scripts/backfill-complaint-view.js
+```
+
+That update also signs everyone out once.
 
 ## API Reference
 
@@ -356,7 +412,7 @@ No OpenAPI/Swagger generation is currently wired in. Gateway route surface:
 
 | Method | Path | Access |
 |---|---|---|
-| `GET` | `/health`, `/ready` | Gateway self-check |
+| `GET` | `/livez`, `/readyz` | On every service: the process works; its database and Redis answer |
 | `*` | `/api/v1/users/*` | `register`/`login`/`refresh` public, rest authenticated |
 | `*` | `/api/v1/complaints/*` | Authenticated |
 | `*` | `/api/v1/admin/*` | `ADMIN` / `SUPERADMIN` only |
@@ -369,10 +425,13 @@ Full per-service route lists (individual endpoints for complaint status updates,
 
 Being direct about this rather than leaving it implicit:
 
-- **No automated test suite yet** — service `test` scripts are placeholders; `shared-types` runs lint as its test. Integration coverage exists only via `scripts/smoke-test.sh`, and CI only runs unit tests for `user-service`, `complaint-service`, and `shared-types`.
+- **Redis is required** — without it the gateway answers `503`, because it could not check revoked tokens or limit password guessing.
+- **Anyone who knows an email address can block its login** for 15 minutes with ten wrong passwords. Existing sessions keep working.
+- **Nothing raises an alarm** — there are no metrics. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
+- **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
-- **`media-service` is scaffolded, not implemented** — health/readiness endpoints work, upload routes return `501`, and the `media:events` stream has a consumer (complaint-service) but no producer yet.
-- **SMS notifications are a stub** — `notification-service` logs the outgoing message to the console instead of calling a real provider (Twilio env vars are present but unused).
+- **`media-service` is scaffolded, not implemented** — health checks work, upload routes return `501`, and the `media:events` stream has a consumer (complaint-service) but no producer yet.
+- **SMS notifications are a stub** — `notification-service` logs the outgoing message to the console instead of calling a real provider.
 
 ## License
 

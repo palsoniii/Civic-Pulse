@@ -1,0 +1,193 @@
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import http from "node:http";
+import net, { type AddressInfo } from "node:net";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import jwt from "jsonwebtoken";
+
+const ROOT = path.resolve(__dirname, "..");
+const PG = "postgresql://test:test@127.0.0.1:55432";
+export const REDIS_URL = "redis://127.0.0.1:56379/9";
+const JWT_SECRET = "e2e-jwt-secret-e2e-jwt-secret";
+const DATABASES: Record<string, string> = {
+    "user-service": "e2e_users", "complaint-service": "e2e_complaints",
+    "admin-service": "e2e_admin", "notification-service": "e2e_notifications",
+};
+const SERVICES = [...Object.keys(DATABASES), "media-service", "gateway"];
+
+export const databaseUrl = (service: string): string => `${PG}/${DATABASES[service]}`;
+export const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+async function freePort(): Promise<number> {
+    const server = net.createServer();
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    const { port } = server.address() as AddressInfo;
+    await new Promise((resolve) => { server.close(resolve); });
+    return port;
+}
+
+export interface Instance { service: string; url: string; process: ChildProcess; exit: Promise<number | null>; ready: boolean; log: string }
+
+/** Accepts every mail and remembers it, unless told to refuse. */
+export class MailServer {
+    readonly mails: Array<{ to: string; id: string; subject: string }> = [];
+    refuse = false;
+    port = 0;
+    private readonly server = net.createServer((socket) => {
+        let to = "";
+        let data: string | null = null;
+        let buffer = "";
+        socket.on("error", () => undefined);
+        socket.write("220 test\r\n");
+        socket.on("data", (chunk) => {
+            buffer += chunk;
+            for (let end = buffer.indexOf("\r\n"); end !== -1; end = buffer.indexOf("\r\n")) {
+                const line = buffer.slice(0, end);
+                buffer = buffer.slice(end + 2);
+                if (data !== null) {
+                    if (line !== ".") { data += `${line}\n`; continue; }
+                    const header = (name: string): string => new RegExp(`^${name}: (.*)$`, "im").exec(data ?? "")?.[1] ?? "";
+                    this.mails.push({ to, id: header("Message-ID"), subject: header("Subject") });
+                    data = null;
+                    socket.write("250 ok\r\n");
+                } else if (/^EHLO/i.test(line)) socket.write("250-test\r\n250 AUTH PLAIN\r\n");
+                else if (/^AUTH/i.test(line)) socket.write("235 ok\r\n");
+                else if (/^RCPT/i.test(line)) { to = /<(.*)>/.exec(line)?.[1] ?? ""; socket.write(this.refuse ? "451 later\r\n" : "250 ok\r\n"); }
+                else if (/^DATA/i.test(line)) { data = ""; socket.write("354 go\r\n"); }
+                else if (/^QUIT/i.test(line)) socket.end("221 bye\r\n");
+                else socket.write("250 ok\r\n");
+            }
+        });
+    });
+
+    async start(): Promise<void> {
+        await new Promise<void>((resolve) => { this.server.listen(0, "127.0.0.1", resolve); });
+        this.port = (this.server.address() as AddressInfo).port;
+    }
+    stop(): void { this.server.close(); }
+}
+
+/** All services as real processes, any number of each, behind a load balancer that follows /readyz. */
+export class Stack {
+    readonly mail = new MailServer();
+    instances: Instance[] = [];
+    private readonly balancers: Record<string, string> = {};
+    private readonly servers: http.Server[] = [];
+    private poll?: NodeJS.Timeout;
+    private turn = 0;
+
+    async start(copies: number): Promise<void> {
+        await Promise.all(Object.entries(DATABASES).map(async ([service, name]) => {
+            const env = { ...process.env, DATABASE_URL: `${PG}/${name}`, CHECKPOINT_DISABLE: "1" };
+            const prisma = (...args: string[]) => new Promise<void>((resolve, reject) => {
+                const child = spawn(path.join(ROOT, "node_modules/.bin/prisma"), args, { cwd: path.join(ROOT, "apps", service), env });
+                let output = "";
+                child.stderr.on("data", (chunk) => { output += chunk; });
+                child.on("exit", (code) => { if (code === 0) resolve(); else reject(new Error(output)); });
+            });
+            await prisma("migrate", "reset", "--force", "--skip-seed", "--skip-generate");
+        }));
+        execFileSync("docker", ["exec", "civicpulse-test-redis-1", "redis-cli", "-n", "9", "FLUSHDB"]);
+        await this.mail.start();
+        for (const service of SERVICES) this.balancers[service] = await this.balance(service);
+        this.poll = setInterval(() => { for (const i of this.instances) void this.check(i); }, 100);
+        await Promise.all(SERVICES.flatMap((service) => Array.from({ length: copies }, () => this.launch(service))));
+    }
+
+    private async check(instance: Instance): Promise<void> {
+        instance.ready = await fetch(`${instance.url}/readyz`, { signal: AbortSignal.timeout(2500) }).then((r) => r.ok, () => false);
+    }
+
+    /** Forwards each request to the next ready instance. */
+    private async balance(service: string): Promise<string> {
+        const server = http.createServer((req, res) => {
+            const ready = this.instances.filter((i) => i.service === service && i.ready);
+            if (ready.length === 0) { res.writeHead(502).end(); return; }
+            this.turn += 1;
+            const target = new URL(ready[this.turn % ready.length].url);
+            const forward = http.request(
+                { host: target.hostname, port: target.port, method: req.method, path: req.url, headers: req.headers, agent: false },
+                (answer) => { res.writeHead(answer.statusCode ?? 502, answer.headers); answer.pipe(res); }
+            );
+            forward.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+            req.pipe(forward);
+        });
+        await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+        this.servers.push(server);
+        return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    }
+
+    async launch(service: string, env: Record<string, string> = {}): Promise<Instance> {
+        const port = await freePort();
+        const child = spawn(process.execPath, ["dist/server.js"], {
+            cwd: path.join(ROOT, "apps", service),
+            env: {
+                PATH: process.env.PATH, PORT: String(port), NODE_ENV: "production", LOG_LEVEL: "info",
+                ...(DATABASES[service] ? { DATABASE_URL: databaseUrl(service) } : {}),
+                REDIS_URL, JWT_SECRET, INTERNAL_AUTH_SECRET: "e2e-internal-secret-e2e-internal-secret", TRUST_PROXY: "1",
+                USER_SERVICE_URL: this.balancers["user-service"], COMPLAINT_SERVICE_URL: this.balancers["complaint-service"],
+                ADMIN_SERVICE_URL: this.balancers["admin-service"], NOTIFICATION_SERVICE_URL: this.balancers["notification-service"],
+                MEDIA_SERVICE_URL: this.balancers["media-service"],
+                SMTP_HOST: "127.0.0.1", SMTP_PORT: String(this.mail.port), SMTP_USER: "u", SMTP_PASS: "p",
+                SHUTDOWN_DRAIN_MS: "500", ...env,
+            },
+        });
+        const instance: Instance = {
+            service, url: `http://127.0.0.1:${port}`, process: child, ready: false, log: "",
+            exit: new Promise((resolve) => { child.on("exit", (code) => resolve(code)); }),
+        };
+        child.stdout.on("data", (chunk) => { instance.log += chunk; });
+        child.stderr.on("data", (chunk) => { instance.log += chunk; });
+        this.instances.push(instance);
+        for (let i = 0; i < 100 && !instance.ready; i += 1) { await sleep(100); await this.check(instance); }
+        if (!instance.ready) throw new Error(`${service} did not become ready:\n${instance.log.slice(-2000)}`);
+        return instance;
+    }
+
+    /** Sends SIGTERM and returns the exit code. */
+    async terminate(instance: Instance): Promise<number | null> {
+        instance.process.kill("SIGTERM");
+        const code = await instance.exit;
+        this.instances = this.instances.filter((i) => i !== instance);
+        return code;
+    }
+
+    async stop(): Promise<Array<number | null>> {
+        const codes = await Promise.all(this.instances.map((i) => this.terminate(i)));
+        clearInterval(this.poll);
+        for (const server of this.servers) { server.close(); server.closeAllConnections(); }
+        this.mail.stop();
+        return codes;
+    }
+
+    /** A request to the public address, the way a browser would send it. */
+    async call(method: string, url: string, token?: string, body?: unknown) {
+        const res = await fetch(`${this.balancers.gateway}/api/v1${url}`, {
+            method,
+            headers: {
+                // Its own address each time, so the per-address limits do not stop the test
+                "x-forwarded-for": `10.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}`,
+                ...(token ? { authorization: `Bearer ${token}` } : {}),
+                ...(body === undefined ? {} : { "content-type": "application/json" }),
+            },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const text = await res.text();
+        return { status: res.status, body: (text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text) as ReturnType<typeof JSON.parse> };
+    }
+
+    async signUp(): Promise<{ id: string; email: string; token: string }> {
+        const email = `${randomUUID()}@example.com`;
+        const password = "long-enough-password";
+        const registered = await this.call("POST", "/users/register", undefined, { email, password });
+        if (registered.status !== 201) throw new Error(`register: ${registered.status}`);
+        const { body } = await this.call("POST", "/users/login", undefined, { email, password });
+        return { id: registered.body.id, email, token: body.accessToken };
+    }
+}
+
+/** An admin token. Promoting an account is a manual step in the database, so the token is signed here. */
+export const adminToken = (id: string = randomUUID()): string =>
+    jwt.sign({ sub: id, role: "ADMIN", email: "admin@example.com", jti: randomUUID() }, JWT_SECRET, { expiresIn: 600 });
+
+export const newComplaint = { category: "POTHOLE", description: "A pothole that is long enough", lat: 1, lng: 1, priority: "HIGH" };

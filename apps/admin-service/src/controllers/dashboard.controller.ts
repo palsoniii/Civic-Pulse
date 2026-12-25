@@ -13,7 +13,7 @@ export async function getDashboardSummaryHandler(
             throw new AppError(400, "Missing x-user-id header", "MISSING_USER_ID");
         }
 
-        const summary = await getSummary(adminUserId, req.traceId ?? "dashboard-trace");
+        const summary = await getSummary();
         res.status(200).json(summary);
     } catch (error) {
         next(error);

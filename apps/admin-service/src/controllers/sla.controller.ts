@@ -13,7 +13,7 @@ export async function getSlaViolationsHandler(
             throw new AppError(400, "Missing x-user-id header", "MISSING_USER_ID");
         }
 
-        const violations = await getSlaViolations(adminUserId, req.traceId ?? "sla-trace");
+        const violations = await getSlaViolations();
         res.status(200).json(violations);
     } catch (error) {
         next(error);

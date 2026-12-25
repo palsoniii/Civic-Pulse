@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction, RequestHandler, ErrorRequestHandler } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { ZodError } from "zod";
 import { Logger } from "winston";
 import { AppError } from "./AppError";
@@ -16,7 +16,7 @@ declare global {
 
 export function requestLogger(logger: Logger): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const traceId = (req.headers["x-trace-id"] as string) ?? uuidv4();
+    const traceId = (req.headers["x-trace-id"] as string) ?? randomUUID();
     req.traceId = traceId;
     res.setHeader("X-Trace-Id", traceId);
 
@@ -43,7 +43,7 @@ export const errorHandler: ErrorRequestHandler = (
   err: unknown,
   _req: Request,
   res: Response,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+   
   _next: NextFunction
 ): void => {
   if (err instanceof AppError) {
@@ -69,8 +69,22 @@ export const errorHandler: ErrorRequestHandler = (
     return;
   }
 
+  // Two parallel requests can both pass an "already exists" check; the database refuses the second
+  if ((err as { code?: unknown } | null)?.code === "P2002") {
+    res.status(409).json({ error: "Already exists", code: "CONFLICT" });
+    return;
+  }
+
+  // Errors from express.json(): malformed or too large
+  const { type, status } = (err ?? {}) as { type?: unknown; status?: unknown };
+  if (typeof type === "string" && typeof status === "number" && status >= 400 && status < 500) {
+    res.status(status).json({ error: "Invalid request body", code: "INVALID_BODY" });
+    return;
+  }
+
   // Fallthrough — unhandled error
-  console.error("Unhandled error:", err);
+  // Not the whole object: HTTP client errors carry request headers and bodies
+  console.error("Unhandled error:", err instanceof Error ? err.stack : String(err));
   res.status(500).json({
     error: "Internal server error",
     code: "INTERNAL_ERROR",

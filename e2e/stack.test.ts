@@ -1,0 +1,230 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import Redis from "ioredis";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PrismaClient as AdminDb } from "../apps/admin-service/generated/client";
+import { PrismaClient as ComplaintDb } from "../apps/complaint-service/generated/client";
+import { PrismaClient as NotificationDb } from "../apps/notification-service/generated/client";
+import { PrismaClient as UserDb } from "../apps/user-service/generated/client";
+import { adminToken, databaseUrl, newComplaint, REDIS_URL, sleep, Stack } from "./harness";
+
+// Two of every service, all with their workers on, for every test in this file.
+const stack = new Stack();
+const users = new UserDb({ datasourceUrl: databaseUrl("user-service") });
+const complaints = new ComplaintDb({ datasourceUrl: databaseUrl("complaint-service") });
+const admin = new AdminDb({ datasourceUrl: databaseUrl("admin-service") });
+const notifications = new NotificationDb({ datasourceUrl: databaseUrl("notification-service") });
+const redis = new Redis(REDIS_URL);
+redis.on("error", () => undefined); // one test restarts Redis
+
+type User = Awaited<ReturnType<Stack["signUp"]>>;
+let exitCodes: Array<number | null> = [];
+
+beforeAll(() => stack.start(2));
+afterAll(async () => {
+    exitCodes = await stack.stop();
+    await Promise.all([users.$disconnect(), complaints.$disconnect(), admin.$disconnect(), notifications.$disconnect()]);
+    redis.disconnect();
+    expect(exitCodes.every((code) => code === 0), `exit codes ${exitCodes.join()}`).toBe(true);
+});
+
+const until = (check: () => Promise<unknown>, timeout = 20_000) => expect.poll(check, { timeout, interval: 200 });
+
+describe("who may do what", () => {
+    let owner: User;
+    let other: User;
+    let complaintId: string;
+    let notificationId: string;
+    let departmentId: string;
+    const boss = adminToken();
+
+    beforeAll(async () => {
+        [owner, other] = await Promise.all([stack.signUp(), stack.signUp()]);
+        complaintId = (await stack.call("POST", "/complaints", owner.token, newComplaint)).body.id;
+        departmentId = (await stack.call("POST", "/admin/departments", boss, { name: `D ${randomUUID()}`, zone: "zone", contactEmail: "a@b.co" })).body.id;
+        notificationId = await vi.waitFor(async () => (await stack.call("GET", "/notifications/me", owner.token)).body[0].id as string, { timeout: 20_000, interval: 200 });
+    });
+
+    type Row = [service: string, method: string, route: string, url: () => string, expected: [anonymous: number, owner: number, other: number, admin: number], body?: () => unknown];
+    const matrix: Row[] = [
+        // Public, so the answer is about the empty input and not about who asks
+        ["users", "POST", "/register", () => "/users/register", [400, 400, 400, 400], () => ({})],
+        ["users", "POST", "/login", () => "/users/login", [400, 400, 400, 400], () => ({})],
+        ["users", "POST", "/refresh", () => "/users/refresh", [401, 401, 401, 401], () => ({})],
+        ["users", "GET", "/:id/profile", () => `/users/${owner.id}/profile`, [401, 200, 403, 200]],
+        ["users", "PATCH", "/:id/profile", () => `/users/${owner.id}/profile`, [401, 200, 403, 403], () => ({ phone: "+49" })],
+
+        ["complaints", "POST", "/", () => "/complaints", [401, 201, 201, 201], () => newComplaint],
+        ["complaints", "GET", "/", () => "/complaints", [401, 200, 200, 200]],
+        ["complaints", "GET", "/my", () => "/complaints/my", [401, 200, 200, 200]],
+        ["complaints", "GET", "/:id", () => `/complaints/${complaintId}`, [401, 200, 200, 200]],
+        ["complaints", "GET", "/:id/history", () => `/complaints/${complaintId}/history`, [401, 200, 200, 200]],
+        ["complaints", "PATCH", "/:id/status", () => `/complaints/${complaintId}/status`, [401, 403, 403, 200], () => ({ status: "IN_PROGRESS" })],
+
+        ["admin", "GET", "/departments", () => "/admin/departments", [401, 403, 403, 200]],
+        ["admin", "POST", "/departments", () => "/admin/departments", [401, 403, 403, 201], () => ({ name: randomUUID(), zone: "zone", contactEmail: "a@b.co" })],
+        ["admin", "GET", "/assignments", () => "/admin/assignments", [401, 403, 403, 200]],
+        ["admin", "POST", "/complaints/:id/assign", () => `/admin/complaints/${complaintId}/assign`, [401, 403, 403, 200], () => ({ departmentId })],
+        ["admin", "GET", "/dashboard/summary", () => "/admin/dashboard/summary", [401, 403, 403, 200]],
+        ["admin", "GET", "/sla/violations", () => "/admin/sla/violations", [401, 403, 403, 200]],
+
+        ["notifications", "GET", "/me", () => "/notifications/me", [401, 200, 200, 200]],
+        ["notifications", "PATCH", "/:id/read", () => `/notifications/${notificationId}/read`, [401, 200, 403, 403], () => ({})],
+        ["notifications", "GET", "/preferences", () => "/notifications/preferences", [401, 200, 200, 200]],
+        ["notifications", "PATCH", "/preferences", () => "/notifications/preferences", [401, 200, 200, 200], () => ({ smsEnabled: false })],
+
+        ["media", "POST", "/*", () => "/media/upload", [401, 501, 501, 501], () => ({})],
+        // Last: it ends the sessions used above
+        ["users", "POST", "/logout", () => "/users/logout", [401, 200, 200, 200], () => ({})],
+    ];
+
+    it.each(matrix)("%s %s %s", async (_service, method, _route, url, expected, body) => {
+        const actual: number[] = [];
+        for (const token of [undefined, owner.token, other.token, boss]) {
+            actual.push((await stack.call(method, url(), token, body?.())).status);
+        }
+        expect(actual).toEqual(expected);
+    });
+
+    it("has a row for every route", () => {
+        const files: Record<string, string> = {
+            users: "user-service/src/routes/auth.routes.ts user-service/src/routes/profile.routes.ts",
+            complaints: "complaint-service/src/routes/complaint.routes.ts",
+            admin: "admin-service/src/routes/admin.routes.ts",
+            notifications: "notification-service/src/routes/notification.routes.ts",
+        };
+        const routes = Object.entries(files).flatMap(([service, names]) => names.split(" ").flatMap((name) => {
+            const source = readFileSync(path.resolve(__dirname, "../apps", name), "utf8");
+            return [...source.matchAll(/router\.(get|post|put|patch|delete)\("([^"]+)"/g)].map((m) => `${service} ${m[1].toUpperCase()} ${m[2]}`);
+        }));
+        expect(routes.length).toBeGreaterThan(20);
+        expect(matrix.map(([service, method, route]) => `${service} ${method} ${route}`)).toEqual(expect.arrayContaining(routes));
+    });
+
+    it("refuses a token after logout", async () => {
+        expect((await stack.call("GET", "/complaints", owner.token)).status).toBe(401);
+    });
+});
+
+it("takes a complaint from sign-up to the reporter being told it is resolved", async () => {
+    const citizen = await stack.signUp();
+    const boss = adminToken();
+    const { body: { id } } = await stack.call("POST", "/complaints", citizen.token, newComplaint);
+    const { body: department } = await stack.call("POST", "/admin/departments", boss, { name: randomUUID(), zone: "zone", contactEmail: "a@b.co" });
+    expect((await stack.call("POST", `/admin/complaints/${id}/assign`, boss, { departmentId: department.id })).status).toBe(200);
+    for (const status of ["IN_PROGRESS", "RESOLVED"]) {
+        expect((await stack.call("PATCH", `/complaints/${id}/status`, boss, { status })).status).toBe(200);
+    }
+
+    const received = async () => (await stack.call("GET", "/notifications/me", citizen.token)).body
+        .filter((n: { channel: string }) => n.channel === "IN_APP").map((n: { eventType: string }) => n.eventType).sort();
+    await until(received).toEqual(["complaint.assigned", "complaint.created", "complaint.status_changed", "complaint.status_changed"]);
+    await until(async () => stack.mail.mails.filter((m) => m.to === citizen.email).map((m) => m.subject).sort()).toEqual([
+        expect.stringContaining("Received"), expect.stringContaining("IN_PROGRESS"),
+        "CivicPulse - Your Complaint Has Been Resolved", "Welcome to CivicPulse",
+    ]);
+});
+
+/** Everything that was accepted has arrived everywhere, exactly once. */
+async function expectNothingLostOrRepeated(created: Array<{ id: string; reporter: User; status: string; changes: number }>): Promise<void> {
+    const reporters = new Map(created.map((c) => [c.reporter.id, c.reporter]));
+    await until(async () => [
+        await users.outbox.count({ where: { published: false } }),
+        await complaints.outbox.count({ where: { published: false } }),
+        await admin.outbox.count({ where: { published: false } }),
+        await notifications.notificationLog.count({ where: { userId: { in: [...reporters.keys()] }, status: { not: "SENT" } } }),
+    ], 45_000).toEqual([0, 0, 0, 0]);
+    await until(async () => {
+        const views = new Map((await admin.complaintView.findMany()).map((v) => [v.id, v.status]));
+        return created.filter((c) => views.get(c.id) !== c.status).length;
+    }, 45_000).toBe(0);
+
+    for (const { id, email } of reporters.values()) {
+        const mine = created.filter((c) => c.reporter.id === id);
+        const events = mine.length + mine.reduce((sum, c) => sum + c.changes, 0);
+        await until(() => notifications.notificationLog.count({ where: { userId: id, channel: "IN_APP" } }), 45_000).toBe(events);
+        await until(async () => stack.mail.mails.filter((m) => m.to === email).length, 45_000).toBe(events + 1); // and the welcome
+    }
+    await sleep(1000); // time for a duplicate to show up
+    const ids = stack.mail.mails.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(await redis.exists("complaints:events:dead", "user:events:dead")).toBe(0);
+}
+
+/** Files complaints and moves each one on, a few at a time, until `stop` says so. Every answer must be a success. */
+async function traffic(reporters: User[], stop: () => boolean) {
+    const created: Array<{ id: string; reporter: User; status: string; changes: number }> = [];
+    const failures: string[] = [];
+    await Promise.all(reporters.map(async (reporter) => {
+        while (!stop()) {
+            const boss = adminToken(); // a new one each time: 100 requests a minute per user
+            const { status, body } = await stack.call("POST", "/complaints", reporter.token, newComplaint);
+            if (status !== 201) { failures.push(`create ${status}`); continue; }
+            const complaint = { id: body.id as string, reporter, status: "OPEN", changes: 0 };
+            created.push(complaint);
+            for (const next of ["IN_PROGRESS", "RESOLVED"]) {
+                const res = await stack.call("PATCH", `/complaints/${complaint.id}/status`, boss, { status: next });
+                if (res.status === 200) { complaint.status = next; complaint.changes += 1; } else failures.push(`change ${res.status}`);
+            }
+            await sleep(100);
+        }
+    }));
+    return { created, failures };
+}
+
+it("replaces every instance under load: no failed request, no lost event, no duplicate", async () => {
+    const reporters = await Promise.all([1, 2, 3, 4].map(() => stack.signUp()));
+    let done = false;
+    const load = traffic(reporters, () => done);
+
+    const old = [...stack.instances];
+    for (const service of new Set(old.map((i) => i.service))) {
+        for (const instance of old.filter((i) => i.service === service)) {
+            await stack.launch(service);
+            expect(await stack.terminate(instance), instance.log.slice(-1500)).toBe(0);
+        }
+    }
+    done = true;
+    const { created, failures } = await load;
+    expect(failures).toEqual([]);
+    expect(created.length).toBeGreaterThan(20);
+    await expectNothingLostOrRepeated(created);
+}, 180_000);
+
+it("delivers everything after instances are killed without warning", async () => {
+    const reporters = await Promise.all([1, 2].map(() => stack.signUp()));
+    let done = false;
+    const load = traffic(reporters, () => done);
+    await sleep(500);
+    for (const service of ["notification-service", "admin-service"]) {
+        const [victim] = stack.instances.filter((i) => i.service === service);
+        victim.process.kill("SIGKILL");
+        await victim.exit;
+        stack.instances = stack.instances.filter((i) => i !== victim);
+        await stack.launch(service);
+    }
+    done = true;
+    const { created, failures } = await load;
+    expect(failures).toEqual([]);
+    await expectNothingLostOrRepeated(created);
+}, 120_000);
+
+it("recovers by itself when Redis restarts", async () => {
+    const reporters = await Promise.all([1, 2].map(() => stack.signUp()));
+    let done = false;
+    const load = traffic(reporters, () => done);
+    await sleep(500);
+    execFileSync("docker", ["stop", "civicpulse-test-redis-1"]);
+    await sleep(1000);
+    execFileSync("docker", ["start", "civicpulse-test-redis-1"]);
+    await until(async () => stack.instances.every((i) => i.ready)).toBe(true);
+    await sleep(1000);
+    done = true;
+    const { created, failures } = await load;
+    // Refused quickly and on purpose while Redis was away (503), or no instance was ready (502)
+    expect(failures.filter((f) => !/ 50[23]$/.test(f))).toEqual([]);
+    expect(stack.instances.every((i) => i.process.exitCode === null)).toBe(true);
+    await expectNothingLostOrRepeated(created);
+}, 120_000);

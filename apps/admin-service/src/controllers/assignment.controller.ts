@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { AppError } from "@civicpulse/shared-middleware";
+import { IdParamsSchema } from "@civicpulse/shared-types";
 import { assignComplaint, listAssignments } from "../services/assignment.service";
 
 const AssignComplaintSchema = z.object({
@@ -18,9 +19,10 @@ export async function assignComplaintHandler(
             throw new AppError(400, "Missing x-user-id header", "MISSING_USER_ID");
         }
 
+        const { id } = IdParamsSchema.parse(req.params);
         const body = AssignComplaintSchema.parse(req.body);
         const traceId = req.traceId ?? "admin-trace";
-        const assignment = await assignComplaint(req.params.id, body.departmentId, adminUserId, traceId);
+        const assignment = await assignComplaint(id, body.departmentId, adminUserId, traceId);
 
         res.status(200).json({
             message: "Complaint assigned successfully",

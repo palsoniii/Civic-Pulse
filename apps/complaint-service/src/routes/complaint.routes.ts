@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { internalAuth } from "../middleware/internal-auth";
+import { requireAdmin, requireService } from "@civicpulse/shared-middleware";
 import {
     createComplaintHandler,
     listComplaintsHandler,
@@ -11,8 +11,8 @@ import { getHistoryHandler } from "../controllers/history.controller";
 
 const router = Router();
 
-// All complaint routes require the x-internal-service header
-router.use(internalAuth);
+// All complaint routes require a signed service token
+router.use(requireService("gateway", "admin-service"));
 
 // ── List / Create ──────────────────────────────────────────────────────────
 router.post("/", createComplaintHandler);
@@ -24,7 +24,7 @@ router.get("/my", getMyComplaintsHandler);
 
 // ── Single complaint ───────────────────────────────────────────────────────
 router.get("/:id", getComplaintByIdHandler);
-router.patch("/:id/status", changeStatusHandler);
+router.patch("/:id/status", requireAdmin, changeStatusHandler);
 router.get("/:id/history", getHistoryHandler);
 
 export default router;

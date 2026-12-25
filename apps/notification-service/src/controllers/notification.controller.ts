@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { AppError } from "@civicpulse/shared-middleware";
+import { IdParamsSchema } from "@civicpulse/shared-types";
 import { prisma } from "../prisma/client";
 import { getPreferences, upsertPreferences } from "../services/preference.service";
 
@@ -46,9 +47,8 @@ export async function markNotificationReadHandler(
 ): Promise<void> {
     try {
         const userId = getUserId(req);
-        const log = await prisma.notificationLog.findUnique({
-            where: { id: req.params.id },
-        });
+        const { id } = IdParamsSchema.parse(req.params);
+        const log = await prisma.notificationLog.findUnique({ where: { id } });
 
         if (!log) {
             throw new AppError(404, "Notification not found", "NOTIFICATION_NOT_FOUND");

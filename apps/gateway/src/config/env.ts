@@ -5,7 +5,10 @@ import { z } from "zod";
 const EnvSchema = z.object({
     PORT: z.string().default("3000"),
     REDIS_URL: z.string().url(),
+    INTERNAL_AUTH_SECRET: z.string().min(32),
     JWT_SECRET: z.string().min(16),
+    // How many reverse proxies or load balancers sit in front of the gateway
+    TRUST_PROXY: z.coerce.number().int().min(0).default(0),
     USER_SERVICE_URL: z.string().url(),
     COMPLAINT_SERVICE_URL: z.string().url(),
     ADMIN_SERVICE_URL: z.string().url(),

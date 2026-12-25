@@ -3,6 +3,7 @@
 
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/client"
 }
 
 datasource db {
@@ -57,6 +58,11 @@ model Complaint {
   assignments Assignment[]
   mediaRefs   MediaRef[]
   outboxEvents Outbox[]
+
+  @@index([createdAt, id])
+  @@index([reporterId, createdAt])
+  @@index([status, createdAt])
+  @@index([category, createdAt])
 }
 
 model StatusHistory {
@@ -68,6 +74,8 @@ model StatusHistory {
   changedBy   String
   reason      String?
   changedAt   DateTime        @default(now())
+
+  @@index([complaintId, changedAt])
 }
 
 model Assignment {
@@ -86,15 +94,36 @@ model MediaRef {
   mediaUrl     String
   thumbnailUrl String?
   mediaType    String
+
+  @@index([complaintId])
 }
 
+// Events waiting to be published. Written in the same transaction as the change they describe.
 model Outbox {
-  id          String     @id @default(uuid())
+  id          String    @id @default(uuid())
+  // Order of writing. Events with the same key are published in this order
+  seq         BigInt    @default(autoincrement())
+  // Always set. Nullable only because the version before this one does not write it; a trigger fills it in
+  key         String?
+  // Replaced by key. Still written by the version before this one
   complaintId String?
   complaint   Complaint? @relation(fields: [complaintId], references: [id])
   eventType   String
-  payload     String     // JSON string — full AppEvent envelope
-  published   Boolean    @default(false)
-  createdAt   DateTime   @default(now())
+  payload     String
+  published   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
   publishedAt DateTime?
+
+  // Outbox_unpublished_idx covers unpublished rows by key and seq. Prisma cannot express partial indexes
+  @@index([publishedAt])
+}
+
+// Marks an event as handled, in the same transaction as its effect
+model ProcessedEvent {
+  group       String
+  eventId     String
+  processedAt DateTime @default(now())
+
+  @@id([group, eventId])
+  @@index([processedAt])
 }
