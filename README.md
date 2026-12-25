@@ -29,6 +29,7 @@ CivicPulse models the full lifecycle of a municipal complaint system — citizen
 - [Getting Started](#getting-started)
 - [Environment Variables](#environment-variables)
 - [Running the Services](#running-the-services)
+- [Releases on Kubernetes](#releases-on-kubernetes)
 - [API Reference](#api-reference)
 - [Known Limitations](#known-limitations)
 - [License](#license)
@@ -132,6 +133,7 @@ flowchart LR
 | Redis-backed JWT ID revocation + single-use, hashed refresh tokens | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
 | [Photos go straight to private storage](docs/adr/0006-photo-uploads.md) and are always re-encoded | Large files stay out of the gateway, and nobody sees the GPS position a phone puts into a photo |
 | [Metrics and traces are written by hand](docs/adr/0007-observability.md) | Automatic ones would record ids, links and email addresses |
+| [Blue-green releases on Kubernetes](docs/adr/0008-kubernetes-blue-green.md), one service at a time | A bad version goes away by itself, and two CPUs are enough |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
 ## Database Design
@@ -344,6 +346,7 @@ It also has an `Outbox` table like the ones above.
 | Auth | jsonwebtoken, bcrypt |
 | Infra | Docker, Docker Compose, nginx, Adminer |
 | Monitoring (optional) | Prometheus, Grafana, Jaeger, OpenTelemetry |
+| Releases | Kubernetes (k3s), Helm, Argo Rollouts, Argo CD, k6 |
 | Monorepo | npm workspaces + Turborepo |
 
 ## Repository Structure
@@ -366,8 +369,10 @@ packages/
 e2e/                     Two of every service, tested together
 infra/docker/            One Dockerfile for all services, one for web
 infra/observability/     Dashboards, alert rules and their tests
+infra/kubernetes/        Helm chart, Argo CD and Argo Rollouts
 scripts/                 Setup, tests, seed data
-docs/                    Audit report and decision records
+scripts/k8s/             Local cluster and its tests
+docs/                    Audit report, decision records, runbook
 docker-compose.yml       Full stack (Postgres x5, Redis, storage, Adminer, all services)
 docker-compose.dev.yml   The same, running your working copy
 ```
@@ -490,7 +495,7 @@ scripts/setup.sh
 docker compose up -d --build --wait
 ```
 
-This adds new settings to `.env`, runs the new migrations, then replaces the services, with a short gap. To update without a gap, run two stacks side by side as described in [ADR 4](docs/adr/0004-api-worker-split.md).
+This adds new settings to `.env`, runs the new migrations, then replaces the services, with a short gap. To update without a gap, use [Kubernetes](#releases-on-kubernetes).
 
 **Once, for data from before December 2026,** copy existing users and complaints to the services that now keep their own copy. Until then those users get no email, and the dashboard misses older complaints:
 
@@ -500,6 +505,62 @@ docker compose exec admin-worker node dist/scripts/backfill-complaint-view.js
 ```
 
 That update also signs everyone out once.
+
+## Releases on Kubernetes
+
+The same images run on Kubernetes, where a new version replaces the old one without losing a request, and goes away by itself if it is bad. For now on your own machine; the public server comes next.
+
+```mermaid
+flowchart LR
+    G["Commit:\nnew image for\none service"] --> CD["Argo CD"]
+    CD --> M["1. Migration\nonly adds"]
+    M --> N["2. New API starts\nnext to the old one"]
+    N --> P{"3. k6 tests it.\nNo user on it yet"}
+    P -->|ok| S["4. All users\nswitch to it"]
+    S --> W{"5. 100 s of traffic:\nerrors? slow?"}
+    W -->|ok| K["6. Worker\nis replaced"]
+    K --> NX["Next service"]
+    M -->|fails| X["Old version\nkeeps running"]
+    P -->|fails| X
+    W -->|bad| B["Users go back\nto the old version"]
+```
+
+Try it. It needs Docker, Node.js, Python 3 and about 8 GB of disk; the tools go into `.tools/` of this folder:
+
+```bash
+scripts/k8s/up.sh                      # http://civicpulse.localhost:8088
+scripts/k8s/test-security.sh           # who may talk to whom, and rate limits per visitor
+node scripts/k8s/test-releases.mjs     # the four releases below, about 15 minutes
+```
+
+A good release, five times as fast:
+
+![Live view of a release: the new version starts, is tested, gets all users, and is watched](docs/images/release-good.gif)
+
+A version that breaks one route, which the test before the switch does not call. Users are taken back:
+
+![Live view: errors after the switch, the check fails, users go back to the old version](docs/images/release-rollback.gif)
+
+Measured on an Arm laptop, on a cluster limited to two CPUs. During all of it, made-up visitors file complaints and read pages, 10 requests a second from outside:
+
+| Release | Result | Failed requests | Seconds |
+|---|---|---|---|
+| Good: three services, one with a migration | Live, one after the other. No alert | 0 of 4,296 | 421 |
+| Fails its test before the switch | Users never reach it | 0 of 527 | 44 |
+| Fails after the switch | Users are back on the old version after **20 seconds** | 33 of 736 | 65 |
+| Its migration fails | The old version keeps running | 0 of 776 | 69 |
+| Going back by reverting the commit | Old code, new database | 0 | 48 |
+
+1,403 complaints were filed meanwhile. Each led to exactly one notification in the app and one email.
+
+| Everything on the server, with Argo CD and monitoring | Memory, highest | CPU, average (of 200%) |
+|---|---|---|
+| At rest | 3.2 GB | 44% |
+| During a switch | 3.0 GB | 51% |
+
+That leaves over 8 GB of the 12 GB server for its operating system and growth. Memory at rest is the higher one because it was measured last, after all releases.
+
+How to release, go back and read an alert: [runbook](docs/RUNBOOK.md). Why it is built this way: [ADR 8](docs/adr/0008-kubernetes-blue-green.md).
 
 ## API Reference
 
@@ -526,6 +587,8 @@ Being direct about this rather than leaving it implicit:
 - **Emails that wait or failed are not in the metrics** — the `NotificationLog` table has them, and each failure is in the log. A worker sends one email at a time.
 - **Traces are kept in memory** — the last 5000, until Jaeger restarts. Database queries and storage calls are not in them.
 - **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
+- **A version that is bad only after the switch reaches users for about 20 seconds.** A route that few people use can fail without being noticed: the limit is 2% of all requests to a service.
+- **After a failed release nothing else is released** until its commit is reverted.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
 - **Photos can only be added while filing a complaint** — not to one that exists, and they cannot be removed after that.
 - **A photo link works for up to 15 minutes for anyone who has it**, also after signing out.
