@@ -42,12 +42,33 @@ model RefreshToken {
   revokedAt DateTime?
   family    String
   createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([family])
 }
 
+// Unused: notification-service owns preferences. Kept because this release only adds to the database.
 model UserPreference {
   userId       String  @id
   user         User    @relation(fields: [userId], references: [id])
   emailEnabled Boolean @default(true)
   smsEnabled   Boolean @default(false)
   pushEnabled  Boolean @default(true)
+}
+
+// Events waiting to be published. Written in the same transaction as the change they describe.
+model Outbox {
+  id          String    @id @default(uuid())
+  // Order of writing. Events with the same key are published in this order
+  seq         BigInt    @default(autoincrement())
+  key         String
+  eventType   String
+  payload     String
+  published   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  // Partial (only unpublished rows), which Prisma cannot express
+  @@index([key, seq], map: "Outbox_unpublished_idx")
+  @@index([publishedAt])
 }

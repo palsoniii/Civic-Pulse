@@ -4,7 +4,7 @@ import { AppError } from "@civicpulse/shared-middleware";
 import { RegisterUserSchema, LoginSchema } from "@civicpulse/shared-types";
 import { prisma } from "../prisma/client";
 import { hashPassword, verifyPassword, issueTokens, rotateRefreshToken, logout } from "../services/auth.service";
-import { publishUserRegistered } from "../events/publishers";
+import { enqueueContact } from "../services/user.service";
 
 const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days in ms
 
@@ -33,16 +33,13 @@ export async function register(req: Request, res: Response, next: NextFunction):
         }
 
         const passwordHash = await hashPassword(body.password);
-        const user = await prisma.user.create({
-            data: {
-                id: randomUUID(),
-                email,
-                passwordHash,
-                phone: body.phone,
-            },
+        const user = await prisma.$transaction(async (tx) => {
+            const created = await tx.user.create({
+                data: { id: randomUUID(), email, passwordHash, phone: body.phone },
+            });
+            await enqueueContact(tx, "user.registered", created);
+            return created;
         });
-
-        await publishUserRegistered(user.id, user.email);
 
         res.status(201).json({ id: user.id, email: user.email, role: user.role });
     } catch (err) {

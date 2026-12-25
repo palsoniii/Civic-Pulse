@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { AppError, getViewer } from "@civicpulse/shared-middleware";
+import { IdParamsSchema } from "@civicpulse/shared-types";
 import { getComplaintById } from "../services/complaint.service";
 import { canSeeIdentities, hideChangedBy } from "../services/visibility.service";
 
@@ -13,7 +14,7 @@ export async function getHistoryHandler(
     next: NextFunction
 ): Promise<void> {
     try {
-        const { id } = req.params;
+        const { id } = IdParamsSchema.parse(req.params);
         const complaint = await getComplaintById(id);
 
         if (!complaint) {

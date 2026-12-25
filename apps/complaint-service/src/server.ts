@@ -1,17 +1,14 @@
 import "./config/env"; // validate env first — exits on bad config
 import { buildApp } from "./app";
 import { env } from "./config/env";
+import { startWorkers } from "./workers";
 import { prisma } from "./prisma/client";
 
 async function main(): Promise<void> {
     const app = buildApp();
     const port = Number(env.PORT);
 
-    // Bootstrap background workers after app is built
-    // (import side-effects start the interval / consumer loops)
-    await import("./outbox/worker");
-    const { startMediaConsumer } = await import("./events/consumers");
-    await startMediaConsumer();
+    startWorkers();
 
     const server = app.listen(port, () => {
         console.info(`[complaint-service] Listening on port ${port}`);

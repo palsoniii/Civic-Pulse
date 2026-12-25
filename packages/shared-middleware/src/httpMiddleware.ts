@@ -69,6 +69,19 @@ export const errorHandler: ErrorRequestHandler = (
     return;
   }
 
+  // Two parallel requests can both pass an "already exists" check; the database refuses the second
+  if ((err as { code?: unknown } | null)?.code === "P2002") {
+    res.status(409).json({ error: "Already exists", code: "CONFLICT" });
+    return;
+  }
+
+  // Errors from express.json(): malformed or too large
+  const { type, status } = (err ?? {}) as { type?: unknown; status?: unknown };
+  if (typeof type === "string" && typeof status === "number" && status >= 400 && status < 500) {
+    res.status(status).json({ error: "Invalid request body", code: "INVALID_BODY" });
+    return;
+  }
+
   // Fallthrough — unhandled error
   // Not the whole object: HTTP client errors carry request headers and bodies
   console.error("Unhandled error:", err instanceof Error ? err.stack : String(err));

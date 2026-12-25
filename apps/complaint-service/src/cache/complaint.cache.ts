@@ -1,73 +1,42 @@
+import { createLogger } from "@civicpulse/shared-middleware";
 import { createRedisClient } from "@civicpulse/shared-redis";
 
 const redis = createRedisClient();
+const logger = createLogger("complaint-service:cache");
 
-const DETAIL_TTL = 30;  // seconds
-const LIST_TTL = 60;  // seconds
-const DETAIL_PREFIX = "complaints:detail:";
-const LIST_PREFIX = "complaints:list:";
-
-// ─────────────────────────────────────────────
-// Detail cache — single complaint with history
-// ─────────────────────────────────────────────
-
-export async function getCachedDetail(id: string): Promise<unknown | null> {
-    const raw = await redis.get(`${DETAIL_PREFIX}${id}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as unknown;
-}
-
-export async function setCachedDetail(id: string, data: unknown): Promise<void> {
-    await redis.set(`${DETAIL_PREFIX}${id}`, JSON.stringify(data), "EX", DETAIL_TTL);
-}
-
-export async function invalidateDetail(id: string): Promise<void> {
-    await redis.del(`${DETAIL_PREFIX}${id}`);
-}
-
-// ─────────────────────────────────────────────
-// List cache — paginated complaint lists
-// ─────────────────────────────────────────────
-
-export async function getCachedList(cacheKey: string): Promise<unknown | null> {
-    const raw = await redis.get(cacheKey);
-    if (!raw) return null;
-    return JSON.parse(raw) as unknown;
-}
-
-export async function setCachedList(cacheKey: string, data: unknown): Promise<void> {
-    await redis.set(cacheKey, JSON.stringify(data), "EX", LIST_TTL);
-}
+const VERSION_KEY = "complaints:version";
+const TTL_SECONDS = 60;
 
 /**
- * Invalidate all list cache keys via SCAN.
- * Called after any status change to prevent stale list results.
+ * Returns `load()`, cached. The key holds a version that every write raises. It is read before the database,
+ * so a slow reader can only store old data under an old version, where nobody looks.
+ * Without Redis this goes straight to the database.
  */
-export async function invalidateListKeys(): Promise<void> {
-    let cursor = "0";
-    do {
-        const [nextCursor, keys] = await redis.scan(
-            cursor,
-            "MATCH",
-            `${LIST_PREFIX}*`,
-            "COUNT",
-            100
-        );
-        cursor = nextCursor;
-        if (keys.length > 0) {
-            await redis.del(...keys);
-        }
-    } while (cursor !== "0");
+export async function cached<T>(name: string, load: () => Promise<T>): Promise<T> {
+    let key: string;
+    try {
+        key = `complaints:v${(await redis.get(VERSION_KEY)) ?? 0}:${name}`;
+        const hit = await redis.get(key);
+        if (hit) return JSON.parse(hit) as T;
+    } catch (err) {
+        logger.warn("cache_unavailable", { err: String(err) });
+        return load();
+    }
+
+    const value = await load();
+    if (value !== null) {
+        redis.set(key, JSON.stringify(value), "EX", TTL_SECONDS).catch((err) => {
+            logger.warn("cache_unavailable", { err: String(err) });
+        });
+    }
+    return value;
 }
 
-/**
- * Build a canonical list cache key from query params.
- * Format: complaints:list:{status}:{category}:{page}
- */
-export function buildListCacheKey(
-    status: string | undefined,
-    category: string | undefined,
-    page: number
-): string {
-    return `${LIST_PREFIX}${status ?? "ALL"}:${category ?? "ALL"}:${page}`;
+/** Call after every committed write. */
+export async function invalidateComplaints(): Promise<void> {
+    try {
+        await redis.incr(VERSION_KEY);
+    } catch (err) {
+        logger.warn("cache_not_invalidated", { err: String(err), stale_for_seconds: TTL_SECONDS });
+    }
 }

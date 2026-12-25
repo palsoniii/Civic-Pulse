@@ -2,12 +2,13 @@ import "./config/env"; // validate env first
 import { buildApp } from "./app";
 import { env } from "./config/env";
 import { prisma } from "./prisma/client";
-import { createRedisClient } from "@civicpulse/shared-redis";
+import { startWorkers } from "./workers";
 
 async function main(): Promise<void> {
     const app = buildApp();
     const port = Number(env.PORT);
 
+    startWorkers();
     const server = app.listen(port, () => {
         console.info(`[user-service] Listening on port ${port}`);
     });
