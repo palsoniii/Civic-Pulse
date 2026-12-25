@@ -38,6 +38,7 @@ model RefreshToken {
   user      User     @relation(fields: [userId], references: [id])
   expiresAt DateTime
   revoked   Boolean  @default(false)
+  revokedAt DateTime?
   family    String
   createdAt DateTime @default(now())
 }

@@ -34,7 +34,7 @@ export async function register(req: Request, res: Response, next: NextFunction):
         const user = await prisma.user.create({
             data: {
                 id: uuidv4(),
-                email: body.email,
+                email,
                 passwordHash,
                 phone: body.phone,
             },
@@ -89,10 +89,13 @@ export async function refresh(req: Request, res: Response, next: NextFunction): 
             throw new AppError(401, "No refresh token", "NO_REFRESH_TOKEN");
         }
 
-        const { accessToken, refreshToken } = await rotateRefreshToken(rawRefreshToken);
+        const { accessToken, refreshToken, user } = await rotateRefreshToken(rawRefreshToken);
         setRefreshCookie(res, refreshToken);
 
-        res.status(200).json({ accessToken });
+        res.status(200).json({
+            accessToken,
+            user: { id: user.id, email: user.email, role: user.role },
+        });
     } catch (err) {
         next(err);
     }
