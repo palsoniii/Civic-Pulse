@@ -48,6 +48,15 @@ require_command curl
 require_command node
 require_command docker
 
+# sql <database> <query>, on the Compose stack or, with KUBERNETES=1, on the cluster of scripts/k8s/up.sh
+sql() {
+  if [[ -n "${KUBERNETES:-}" ]]; then
+    .tools/kubectl --kubeconfig .k8s/kubeconfig -n civicpulse exec postgres-0 -- psql -U postgres -d "$1" -tAc "$2"
+  else
+    docker compose exec -T "postgres-${1%_db}" psql -U civicpulse -d "$1" -tAc "$2"
+  fi
+}
+
 extract_json_field() {
   local json="$1"
   local expr="$2"
@@ -104,7 +113,7 @@ admin_register_status=$(curl -s -o "$admin_register_file" -w "%{http_code}" -X P
 rm -f "$admin_register_file"
 check_status "Register admin user shell account" "$admin_register_status" "201"
 
-docker compose exec -T postgres-users psql -U civicpulse -d users_db -c "UPDATE \"User\" SET role = 'ADMIN' WHERE email = '${ADMIN_EMAIL}';" >/dev/null
+sql users_db "UPDATE \"User\" SET role = 'ADMIN' WHERE email = '${ADMIN_EMAIL}';" >/dev/null
 log_pass "Promote admin user in users_db"
 
 admin_login_file=$(mktemp)
@@ -168,7 +177,7 @@ fi
 
 # The workers handle this, in containers of their own
 for _ in {1..20}; do
-  NOTIFICATION_COUNT=$(docker compose exec -T postgres-notifications psql -U civicpulse -d notifications_db -tAc "SELECT COUNT(*) FROM \"NotificationLog\" WHERE \"userId\" = '${USER_ID}';" | tr -d '[:space:]')
+  NOTIFICATION_COUNT=$(sql notifications_db "SELECT COUNT(*) FROM \"NotificationLog\" WHERE \"userId\" = '${USER_ID}';" | tr -d '[:space:]')
   [[ "${NOTIFICATION_COUNT:-0}" -gt 0 ]] && break
   sleep 1
 done
