@@ -18,4 +18,9 @@ On SIGTERM a service reports not ready, waits `SHUTDOWN_DRAIN_MS` (2 s) for the 
 
 **Keep this order for the first release after `11f445f`.** That version publishes without locks and keeps its "already handled" markers in Redis. If its workers overlap with new ones, an event can take effect twice. Events wait in the outbox during step 3, so notifications are late by that time, not lost.
 
+Two more things apply to that release only:
+
+- **Before step 1, on a large database,** empty the old outbox: `DELETE FROM "Outbox" WHERE published;` in the complaints database. The old version never does, and the migration rewrites that table while complaint writes wait.
+- **During step 3** the new version can show a complaint up to 60 seconds old after a change made through the old one, because the old one does not clear the new cache.
+
 Later versions may overlap completely.

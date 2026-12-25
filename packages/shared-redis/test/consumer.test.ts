@@ -126,3 +126,30 @@ it("trims read entries, but never unread or unfinished ones", async () => {
     await trimStream(redis, stream, 0);
     expect(await ids()).toEqual([second, third]); // second is read but not finished
 });
+
+it("still tries an event that the previous version claimed many times without handling it", async () => {
+    const handler = vi.fn(async () => undefined);
+    await redis.xgroup("CREATE", stream, "g", "0", "MKSTREAM");
+    await publishEvent(stream, event());
+    await redis.xreadgroup("GROUP", "g", "old", "COUNT", 1, "STREAMS", stream, ">");
+    const [[id]] = (await redis.xpending(stream, "g", "-", "+", 1)) as [[string]];
+    await redis.xclaim(stream, "g", "old", 0, id, "RETRYCOUNT", 50);
+    consume(handler);
+    await expect.poll(() => handler.mock.calls.length, { timeout: 3000 }).toBe(1);
+    expect(await redis.xlen(deadLetterStream(stream))).toBe(0);
+});
+
+it("replays a dead letter only to the group that failed", async () => {
+    let broken = true;
+    const failing = vi.fn(async () => { if (broken) throw new Error("always"); });
+    const fine = vi.fn(async () => undefined);
+    consume(failing);
+    workers.push(startConsumer({ stream, group: "other", consumer: "c", handler: fine, blockMs: 100 }));
+    await publishEvent(stream, event());
+    await expect.poll(() => redis.xlen(deadLetterStream(stream)), { timeout: 3000 }).toBe(1);
+    broken = false;
+    await replayDeadLetters(stream);
+    await expect.poll(() => failing.mock.calls.length).toBe(4);
+    await expect.poll(async () => ((await redis.xpending(stream, "other")) as [number])[0]).toBe(0);
+    expect(fine).toHaveBeenCalledTimes(1);
+});

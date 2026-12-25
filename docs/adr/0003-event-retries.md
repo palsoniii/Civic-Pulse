@@ -23,5 +23,6 @@ docker compose exec notification-service node /app/packages/shared-redis/dist/re
 ```
 
 ## Consequences
-- Replaying is safe: groups that already handled the event skip it, for 30 days.
+- A replayed event goes only to the group that failed.
+- Events that the version before this one failed on are still pending in Redis. The new workers pick them up and give them their first real retry.
 - **An email can still arrive twice**, if an instance dies after the mail server accepts it and before that is saved. SMTP cannot rule this out. Both copies have the same `Message-ID`, which many mail programs use to hide the second.

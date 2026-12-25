@@ -20,6 +20,9 @@ export interface ConsumerConfig {
 type Entry = [id: string, fields: string[] | null];
 type PendingEntry = [id: string, consumer: string, idleMs: number, deliveries: number];
 
+/** Marks a replayed message as meant for one group */
+export const REPLAY_FOR = "replay_for";
+
 export const deadLetterStream = (stream: string): string => `${stream}:dead`;
 
 function parseEvent(fields: string[]): AppEvent {
@@ -73,6 +76,11 @@ export function startConsumer(config: ConsumerConfig): Worker {
   };
 
   const handle = async (id: string, fields: string[], attempt: number): Promise<void> => {
+    const only = fields.indexOf(REPLAY_FOR);
+    if (only !== -1 && fields[only + 1] !== group) {
+      await client.xack(stream, group, id);
+      return;
+    }
     let event: AppEvent;
     try {
       event = parseEvent(fields);
@@ -102,8 +110,10 @@ export function startConsumer(config: ConsumerConfig): Worker {
         // Claims only if it is still idle for that long, so two instances never both take it
         const [entry] = (await client.xclaim(stream, group, consumer, wait, id)) as Entry[];
         if (!entry?.[1]) continue;
-        // A failed last attempt is dead-lettered at once, so this one ended with the process dying
-        if (deliveries >= maxAttempts) await deadLetter(id, entry[1], deliveries, "the process stopped while handling it");
+        // A failed last attempt is dead-lettered at once, so this one ended with the process dying.
+        // More deliveries than we ever make come from the version before the retries: it claimed failed events
+        // again and again without handling them, so those get their first real attempt here.
+        if (deliveries === maxAttempts) await deadLetter(id, entry[1], deliveries, "the process stopped while handling it");
         else await handle(id, entry[1], deliveries + 1);
       }
       from = `(${page[page.length - 1][0]}`;
