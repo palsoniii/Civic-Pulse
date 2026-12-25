@@ -48,7 +48,7 @@ export function ComplaintFormPage() {
     setValue,
     formState: { errors },
     setError,
-  } = useForm<FormValues>({
+  } = useForm<z.input<typeof schema>, unknown, FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { priority: 'MEDIUM' },
   });
