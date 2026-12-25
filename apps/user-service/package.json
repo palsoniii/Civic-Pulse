@@ -17,7 +17,7 @@
     "@civicpulse/shared-redis": "*",
     "@civicpulse/shared-types": "*",
     "@prisma/client": "^5.14.0",
-    "bcrypt": "^5.1.1",
+    "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.6",
     "dotenv": "^17.4.1",
     "express": "^4.19.2",
@@ -27,7 +27,7 @@
     "zod": "^3.22.4"
   },
   "devDependencies": {
-    "@types/bcrypt": "^5.0.2",
+    "@types/bcrypt": "^6.0.0",
     "@types/cookie-parser": "^1.4.7",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.6",
