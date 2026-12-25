@@ -100,6 +100,10 @@ It waits at most a few minutes for each step. To end it now:
 kubectl -n argocd patch application civicpulse --type merge -p '{"status":{"operationState":{"phase":"Terminating"}}}'
 ```
 
+## Stop and start the local cluster
+
+`k3d cluster stop civicpulse` keeps everything. `scripts/k8s/up.sh` starts it again, and releases whatever changed in your code meanwhile.
+
 ## Start again from nothing (local)
 
 This deletes the local cluster with its data:

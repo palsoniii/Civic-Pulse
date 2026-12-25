@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 process.chdir(new URL("../..", import.meta.url).pathname);
 const service = process.argv[2] ?? "complaint-service";
-const env = { KUBECONFIG: ".k8s/kubeconfig", ...process.env, PATH: `${process.cwd()}/.tools:${process.env.PATH}` };
+const env = { ...process.env, KUBECONFIG: ".k8s/kubeconfig", PATH: `${process.cwd()}/.tools:${process.env.PATH}` };
 const kubectl = (...args) => execFileSync("kubectl", ["-n", "civicpulse", ...args], { env, encoding: "utf8" });
 const HASH = "rollouts-pod-template-hash";
 

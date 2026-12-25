@@ -28,7 +28,7 @@ Releases should not lose a request, and a bad one should go away by itself. The 
 
 ## How the expected problems are handled
 - **No visitors, no numbers.** k6 makes the traffic. No result, or "not a number", counts as a failure.
-- **One change does not restart everything.** `APP_VERSION` is the tag of the service's own image, and a migration job is named after its own content. Changing one line in `images.yaml` touches that service only.
+- **One change does not restart everything.** `APP_VERSION` is the tag of the service's own image, and a migration job is named after its own content. Changing one line in `images.yaml` touches that service only. Images are built without Docker's build record, which contains the time: with it, unchanged code got a new digest and was released again.
 - **nginx** gets the gateway's full name, `gateway.civicpulse.svc.cluster.local`.
 - **Visitor addresses.** Traefik listens on the server's own ports, because the load balancer of k3s would hide the address. Traefik drops what visitors claim in `X-Forwarded-For`; then come Traefik and nginx, so `TRUST_PROXY` is 2. `scripts/k8s/test-security.sh` checks it with two visitors, who both lie.
 - **`ServiceDown`.** Prometheus finds pods by itself and gives them the same `app` names as in Compose, so the rules and their tests are shared. It needs one of two copies to run, so a switch raises nothing.

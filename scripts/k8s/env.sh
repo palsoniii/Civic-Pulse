@@ -9,10 +9,11 @@ SERVICES="user-service notification-service media-service complaint-service admi
 NS="-n civicpulse"
 
 # build <service> <version>: builds and publishes to the local registry, and prints repository:version@digest
+# Without the build record, which has the time in it: the same code must give the same digest, or it is a new release
 build() {
   local ref="$REGISTRY/$1:$2"
-  if [ "$1" = web ]; then docker build -q -f infra/docker/web.Dockerfile -t "$ref" . > /dev/null
-  else docker build -q -f infra/docker/service.Dockerfile --build-arg "SERVICE=$1" --build-arg "PORT=$(port "$1")" -t "$ref" . > /dev/null; fi
+  if [ "$1" = web ]; then docker build -q --provenance=false -f infra/docker/web.Dockerfile -t "$ref" . > /dev/null
+  else docker build -q --provenance=false -f infra/docker/service.Dockerfile --build-arg "SERVICE=$1" --build-arg "PORT=$(port "$1")" -t "$ref" . > /dev/null; fi
   publish "$ref"
 }
 publish() { docker push -q "$1" > /dev/null; echo "$1@$(docker image inspect "$1" --format '{{range .RepoDigests}}{{println .}}{{end}}' | sed -n "s|^${1%:*}@||p" | head -1)"; }

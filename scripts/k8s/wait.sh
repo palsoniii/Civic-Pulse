@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Waits until Argo CD has finished with the newest commit. Prints how it ended, and fails if that was not a success.
+# At most 25 minutes: releasing all services takes about 17.
 source "$(dirname "$0")/env.sh"
 want="$(git -C .k8s/repo rev-parse HEAD)"
-deadline=$(( $(date +%s) + ${1:-900} ))
+deadline=$(( $(date +%s) + ${1:-1500} ))
 while [ "$(date +%s)" -lt $deadline ]; do
   read -r revision phase health compared state <<< "$(kubectl -n argocd get application civicpulse \
     -o jsonpath='{.status.operationState.syncResult.revision} {.status.operationState.phase} {.status.health.status} {.status.sync.revision} {.status.sync.status}')"
