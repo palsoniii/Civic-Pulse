@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { useAuthStore } from '@/stores/auth.store';
+import { signOutOtherTabs, useAuthStore } from '@/stores/auth.store';
 import { authApi } from '@/api/auth.api';
 import type { RegisterPayload, LoginPayload } from '@/api/auth.api';
 
@@ -34,6 +34,7 @@ export function useAuth() {
       toast.error('Could not reach the server. Close your browser if this is a shared computer.');
     } finally {
       clearAuth();
+      signOutOtherTabs();
       void navigate('/login');
     }
   }, [clearAuth, navigate]);

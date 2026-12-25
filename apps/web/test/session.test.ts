@@ -109,3 +109,22 @@ it("clears cached data when the user signs out (S-12)", async () => {
   store.getState().clearAuth();
   expect(queryClient.getQueryData(["complaints", "mine"])).toBeUndefined();
 });
+
+it("signs out when another tab does", async () => {
+  const { store } = await load();
+  store.getState().setAuth(user, "token");
+  const otherTab = new BroadcastChannel("civic-auth");
+  otherTab.postMessage("signed-out");
+  await expect.poll(() => store.getState().isAuthenticated).toBe(false);
+  otherTab.close();
+});
+
+it("never shows or repeats anything of the previous user when the session is someone else's now", async () => {
+  const { store, client } = await load();
+  const { queryClient } = await import("@/queryClient");
+  store.getState().setAuth({ ...user, id: "previous" }, "expired");
+  queryClient.setQueryData(["complaints"], ["private"]);
+  await expect(client.default.post("/complaints", {})).rejects.toBeDefined();
+  expect(store.getState().user?.id).toBe("u1");
+  expect(queryClient.getQueryData(["complaints"])).toBeUndefined();
+});

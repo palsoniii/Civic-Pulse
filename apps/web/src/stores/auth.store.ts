@@ -19,15 +19,25 @@ interface AuthState {
   clearAuth: () => void;
 }
 
+// Each tab holds its own token, so signing out has to reach the others
+const tabs = new BroadcastChannel('civic-auth');
+export const signOutOtherTabs = (): void => tabs.postMessage('signed-out');
+
 /** Kept in memory only, so injected scripts cannot read a token from storage. */
-export const useAuthStore = create<AuthState>()((set) => ({
+export const useAuthStore = create<AuthState>()((set, get) => ({
   user: null,
   accessToken: null,
   isAuthenticated: false,
   isRestoring: true,
-  setAuth: (user, accessToken) => set({ user, accessToken, isAuthenticated: true, isRestoring: false }),
+  setAuth: (user, accessToken) => {
+    const previous = get().user;
+    if (previous && previous.id !== user.id) queryClient.clear();
+    set({ user, accessToken, isAuthenticated: true, isRestoring: false });
+  },
   clearAuth: () => {
     queryClient.clear(); // the next user of this tab must not see this user's data
     set({ user: null, accessToken: null, isAuthenticated: false, isRestoring: false });
   },
 }));
+
+tabs.onmessage = () => useAuthStore.getState().clearAuth();

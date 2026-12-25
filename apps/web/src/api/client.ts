@@ -86,6 +86,7 @@ apiClient.interceptors.response.use(
     }
 
     originalRequest._retry = true;
+    const askedBy = useAuthStore.getState().user?.id;
     try {
       const { user, accessToken } = await refreshSession();
       useAuthStore.getState().setAuth(user, accessToken);
@@ -97,6 +98,8 @@ apiClient.interceptors.response.use(
       }
       return Promise.reject(refreshError);
     }
+    // Someone else signed in from another tab: this request was not theirs
+    if (askedBy && askedBy !== useAuthStore.getState().user?.id) return Promise.reject(error);
     return apiClient(originalRequest);
   }
 );
