@@ -27,6 +27,6 @@ COPY --from=builder /app/apps/media-service ./apps/media-service
 EXPOSE 3005
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD wget -qO- http://localhost:3005/api/v1/media/ready || exit 1
+  CMD wget -qO- http://localhost:3005/readyz || exit 1
 
 CMD ["node", "apps/media-service/dist/server.js"]

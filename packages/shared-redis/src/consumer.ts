@@ -136,7 +136,14 @@ export function startConsumer(config: ConsumerConfig): Worker {
   return {
     async stop() {
       stopping = true;
+      if (client.status !== "ready") client.disconnect(); // Redis is away: do not wait for it
       await loop.stop();
+      if (client.status === "ready") {
+        // Every new container has a new name, so leave none behind. Deleting one drops its unfinished events,
+        // so one that still has any must stay.
+        const unfinished = (await client.xpending(stream, group, "-", "+", 1, consumer)) as unknown[];
+        if (unfinished.length === 0) await client.xgroup("DELCONSUMER", stream, group, consumer);
+      }
       client.disconnect();
     },
   };

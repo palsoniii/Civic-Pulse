@@ -32,6 +32,6 @@ COPY --from=builder /app/apps/admin-service ./apps/admin-service
 EXPOSE 3003
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD wget -qO- http://localhost:3003/api/v1/admin/ready || exit 1
+  CMD wget -qO- http://localhost:3003/readyz || exit 1
 
 CMD ["node", "apps/admin-service/dist/server.js"]

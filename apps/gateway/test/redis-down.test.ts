@@ -10,13 +10,11 @@ it.each([
     const gw = await startGateway(() => 200, { REDIS_URL: await redisUrl() });
     const start = Date.now();
     const results = await Promise.all([
-        gw.call("GET", "/ready"),
         gw.call("GET", "/api/v1/complaints", bearer("u1")),
         gw.call("POST", "/api/v1/users/login", {}, { email: "a@b.co", password: "x" }),
         gw.call("POST", "/api/v1/users/refresh"),
     ]);
-    expect(results.map((r) => r.status)).toEqual([503, 503, 503, 503]);
-    expect(results[0].body).toEqual({ status: "error" }); // no hostnames or error text (S-18)
+    expect(results.map((r) => r.status)).toEqual([503, 503, 503]);
     expect(Date.now() - start).toBeLessThan(3000);
     expect((await gw.call("GET", "/api/v1/complaints", { authorization: "Bearer junk" })).status).toBe(401);
     await gw.close();

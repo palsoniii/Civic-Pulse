@@ -2,12 +2,9 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
-import axios from "axios";
-import { requestLogger, errorHandler, readiness, AppError } from "@civicpulse/shared-middleware";
+import { requestLogger, errorHandler, AppError } from "@civicpulse/shared-middleware";
 import { createLogger } from "@civicpulse/shared-middleware";
-import { createRedisClient } from "@civicpulse/shared-redis";
 import { env } from "./config/env";
-import { services } from "./config/services";
 import { traceIdMiddleware } from "./middleware/traceId.middleware";
 import { stripTrustedHeaders } from "./middleware/stripTrustedHeaders.middleware";
 import usersRouter from "./routes/users.routes";
@@ -17,7 +14,6 @@ import notificationsRouter from "./routes/notifications.routes";
 import mediaRouter from "./routes/media.routes";
 
 const logger = createLogger("gateway");
-const ready = readiness(logger, () => createRedisClient().ping());
 
 export function buildApp(): express.Application {
     const app = express();
@@ -50,38 +46,6 @@ export function buildApp(): express.Application {
     app.use(cookieParser());
     app.use(traceIdMiddleware);
     app.use(requestLogger(logger));
-
-    // ── Health endpoint (no auth required) ───────────────────────────────────────
-    app.get("/health", async (_req, res) => {
-        type ServiceStatus = "ok" | "degraded";
-
-        const results = await Promise.allSettled(
-            Object.entries(services).map(async ([name, url]) => {
-                try {
-                    await axios.get(`${url}/health`, { timeout: 3000 });
-                    return { name, status: "ok" as ServiceStatus };
-                } catch {
-                    return { name, status: "degraded" as ServiceStatus };
-                }
-            })
-        );
-
-        const serviceStatuses = Object.fromEntries(
-            results.map((r) => {
-                const val = r.status === "fulfilled" ? r.value : { name: "unknown", status: "degraded" as ServiceStatus };
-                return [val.name, val.status];
-            })
-        );
-
-        const overallOk = Object.values(serviceStatuses).every((s) => s === "ok");
-
-        res.status(overallOk ? 200 : 207).json({
-            status: overallOk ? "ok" : "degraded",
-            services: serviceStatuses,
-        });
-    });
-
-    app.get("/ready", ready);
 
     // ── Route groups ──────────────────────────────────────────────────────────────
     app.use("/api/v1/users", usersRouter);

@@ -32,6 +32,6 @@ COPY --from=builder /app/apps/notification-service ./apps/notification-service
 EXPOSE 3004
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD wget -qO- http://localhost:3004/api/v1/notifications/ready || exit 1
+  CMD wget -qO- http://localhost:3004/readyz || exit 1
 
 CMD ["node", "apps/notification-service/dist/server.js"]

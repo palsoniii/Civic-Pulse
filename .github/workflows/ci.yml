@@ -86,7 +86,6 @@ jobs:
           SMTP_USER=
           SMTP_PASS=
           FROM_EMAIL=noreply@civicpulse.local
-          POD_ID=1
           LOG_LEVEL=info
           EOF
 

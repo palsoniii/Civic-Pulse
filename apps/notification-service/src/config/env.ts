@@ -12,7 +12,6 @@ const EnvSchema = z.object({
     SMTP_USER: z.string().optional().default(""),
     SMTP_PASS: z.string().optional().default(""),
     FROM_EMAIL: z.string().email().default("noreply@civicpulse.local"),
-    POD_ID: z.string().default("1"),
     LOG_LEVEL: z.enum(["error", "warn", "info", "debug"]).default("info"),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
 });

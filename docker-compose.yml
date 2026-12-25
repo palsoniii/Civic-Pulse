@@ -177,7 +177,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/api/v1/users/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/readyz || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -199,7 +199,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3002/api/v1/complaints/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3002/readyz || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -223,7 +223,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3003/api/v1/admin/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3003/readyz || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -245,7 +245,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3004/api/v1/notifications/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3004/readyz || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -265,7 +265,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3005/api/v1/media/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3005/readyz || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -295,7 +295,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/readyz || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3

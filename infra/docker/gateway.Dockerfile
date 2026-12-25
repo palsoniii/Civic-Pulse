@@ -27,6 +27,6 @@ COPY --from=builder /app/apps/gateway ./apps/gateway
 EXPOSE 3000
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD wget -qO- http://localhost:3000/ready || exit 1
+  CMD wget -qO- http://localhost:3000/readyz || exit 1
 
 CMD ["node", "apps/gateway/dist/server.js"]

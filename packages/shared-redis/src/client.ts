@@ -20,6 +20,12 @@ export function createRedisClient(): Redis {
   return _client;
 }
 
+/** Call once nothing uses Redis any more. */
+export function closeRedis(): void {
+  _client?.disconnect();
+  _client = null;
+}
+
 /** A connection of its own for blocking reads: they hold the socket and last longer than a request may take. */
 export function createBlockingClient(): Redis {
   return logErrors(createRedisClient().duplicate({ commandTimeout: undefined }));

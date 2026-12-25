@@ -32,6 +32,6 @@ COPY --from=builder /app/apps/user-service ./apps/user-service
 EXPOSE 3001
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD wget -qO- http://localhost:3001/api/v1/users/ready || exit 1
+  CMD wget -qO- http://localhost:3001/readyz || exit 1
 
 CMD ["node", "apps/user-service/dist/server.js"]

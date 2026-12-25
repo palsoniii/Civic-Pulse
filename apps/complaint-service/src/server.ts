@@ -1,34 +1,18 @@
-import "./config/env"; // validate env first — exits on bad config
+import { env } from "./config/env"; // first: exits on invalid settings
+import { runService } from "@civicpulse/shared-middleware";
+import { closeRedis, createRedisClient } from "@civicpulse/shared-redis";
 import { buildApp } from "./app";
-import { env } from "./config/env";
-import { startWorkers } from "./workers";
 import { prisma } from "./prisma/client";
+import { startWorkers } from "./workers";
 
-async function main(): Promise<void> {
-    const app = buildApp();
-    const port = Number(env.PORT);
-
-    startWorkers();
-
-    const server = app.listen(port, () => {
-        console.info(`[complaint-service] Listening on port ${port}`);
-    });
-
-    // ── Graceful shutdown ───────────────────────────────────────────────────────
-    const shutdown = async (signal: string): Promise<void> => {
-        console.info(`[complaint-service] Received ${signal}, shutting down...`);
-        server.close(async () => {
-            await prisma.$disconnect();
-            console.info("[complaint-service] Goodbye");
-            process.exit(0);
-        });
-    };
-
-    process.once("SIGINT", () => shutdown("SIGINT"));
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
-}
-
-main().catch((err) => {
-    console.error("[complaint-service] Fatal startup error:", err);
-    process.exit(1);
+runService({
+    name: "complaint-service",
+    port: Number(env.PORT),
+    buildApp,
+    startWorkers,
+    checks: [() => prisma.$queryRaw`SELECT 1`, () => createRedisClient().ping()],
+    close: async () => {
+        closeRedis();
+        await prisma.$disconnect();
+    },
 });

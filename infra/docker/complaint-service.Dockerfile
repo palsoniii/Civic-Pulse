@@ -32,6 +32,6 @@ COPY --from=builder /app/apps/complaint-service ./apps/complaint-service
 EXPOSE 3002
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD wget -qO- http://localhost:3002/api/v1/complaints/ready || exit 1
+  CMD wget -qO- http://localhost:3002/readyz || exit 1
 
 CMD ["node", "apps/complaint-service/dist/server.js"]
