@@ -1,10 +1,11 @@
+import type { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { describe, expect, it, vi } from "vitest";
 import { requireService, signServiceToken } from "../src";
 
 const run = (token: string | undefined, ...callers: ["gateway"] | ["gateway", "admin-service"]) => {
     const next = vi.fn();
-    requireService(...callers)({ headers: { "x-internal-service": token } } as any, {} as any, next);
+    requireService(...callers)({ headers: { "x-internal-service": token } } as unknown as Request, {} as Response, next);
     return next.mock.calls[0][0]?.code ?? "ok";
 };
 const secret = process.env.INTERNAL_AUTH_SECRET!;

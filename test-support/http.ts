@@ -5,7 +5,8 @@ import { signServiceToken, type ServiceName } from "@civicpulse/shared-middlewar
 
 export interface TestResponse {
     status: number;
-    body: any;
+    /** Parsed JSON. Tests assert on its shape. */
+    body: ReturnType<typeof JSON.parse>;
     headers: Headers;
 }
 

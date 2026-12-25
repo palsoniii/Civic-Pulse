@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import type { Request, Response } from "express";
 import { requireService } from "@civicpulse/shared-middleware";
 import { bearer, startGateway } from "../../../test-support/gateway";
 
@@ -12,7 +13,7 @@ const spoofed = {
 };
 const isSigned = (headers: object) => {
     let error: unknown = "not called";
-    requireService("gateway")({ headers } as any, {} as any, (e) => { error = e; });
+    requireService("gateway")({ headers } as Request, {} as Response, (e) => { error = e; });
     return error === undefined;
 };
 
