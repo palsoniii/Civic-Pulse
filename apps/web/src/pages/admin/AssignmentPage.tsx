@@ -47,8 +47,8 @@ export function AssignmentPage() {
       return data;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['complaints'] });
-      navigate('/admin/complaints');
+      void qc.invalidateQueries({ queryKey: ['complaints'] });
+      void navigate('/admin/complaints');
     },
   });
 

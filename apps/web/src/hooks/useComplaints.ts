@@ -73,7 +73,7 @@ export function useCreateComplaint() {
       return data;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: complaintKeys.all });
+      void qc.invalidateQueries({ queryKey: complaintKeys.all });
     },
   });
 }
@@ -94,8 +94,8 @@ export function useUpdateComplaintStatus() {
       return data;
     },
     onSuccess: (_data, { id }) => {
-      qc.invalidateQueries({ queryKey: complaintKeys.detail(id) });
-      qc.invalidateQueries({ queryKey: complaintKeys.all });
+      void qc.invalidateQueries({ queryKey: complaintKeys.detail(id) });
+      void qc.invalidateQueries({ queryKey: complaintKeys.all });
     },
   });
 }

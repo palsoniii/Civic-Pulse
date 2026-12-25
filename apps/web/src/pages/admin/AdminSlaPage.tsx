@@ -54,7 +54,7 @@ export function AdminSlaPage() {
     },
   });
 
-  const violations = rawViolations ?? [];
+  const violations = useMemo(() => rawViolations ?? [], [rawViolations]);
   const departmentNameById = useMemo(
     () =>
       new Map((rawDepartments ?? []).map((department: { id: string; name: string }) => [department.id, department.name])),

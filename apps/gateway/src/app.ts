@@ -26,18 +26,19 @@ export function buildApp(): express.Application {
     // ── CORS ─────────────────────────────────────────────────────────────────────
     const allowedOrigins = env.ALLOWED_ORIGINS.split(",").map((o) => o.trim());
     app.use(
-        cors({
-            origin: (origin, callback) => {
-                // Allow requests with no origin (e.g., curl, Postman, server-to-server)
-                if (!origin || allowedOrigins.includes(origin)) {
-                    callback(null, true);
-                } else {
-                    callback(new AppError(403, "Origin not allowed", "CORS_ORIGIN_DENIED"));
-                }
-            },
-            credentials: true, // required for cookie-based refresh token
-            allowedHeaders: ["Content-Type", "Authorization"],
-            exposedHeaders: ["X-Trace-Id"],
+        cors((req, callback) => {
+            const { origin, host } = req.headers;
+            // No origin: curl, Postman, other servers. Same host: our own web app, wherever it is deployed
+            if (!origin || allowedOrigins.includes(origin) || (URL.canParse(origin) && new URL(origin).host === host)) {
+                callback(null, {
+                    origin: true,
+                    credentials: true, // required for cookie-based refresh token
+                    allowedHeaders: ["Content-Type", "Authorization"],
+                    exposedHeaders: ["X-Trace-Id"],
+                });
+            } else {
+                callback(new AppError(403, "Origin not allowed", "CORS_ORIGIN_DENIED"));
+            }
         })
     );
 

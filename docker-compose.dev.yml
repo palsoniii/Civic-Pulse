@@ -1,55 +1,101 @@
-version: "3.9"
-
+# Runs the services from your working copy and restarts them on every change:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 services:
   gateway:
-    command: npx ts-node-dev --respawn --transpile-only apps/gateway/src/server.ts
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/gateway"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$PORT/readyz || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
     volumes:
       - ./apps/gateway/src:/app/apps/gateway/src
-      - ./apps/gateway/tsconfig.json:/app/apps/gateway/tsconfig.json
-      - ./tsconfig.json:/app/tsconfig.json
+    environment:
+      PORT: 3000
 
   user-service:
-    command: npx ts-node-dev --respawn --transpile-only apps/user-service/src/server.ts
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/user-service"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$PORT/readyz || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
     volumes:
       - ./apps/user-service/src:/app/apps/user-service/src
-      - ./apps/user-service/prisma:/app/apps/user-service/prisma
-      - ./apps/user-service/tsconfig.json:/app/apps/user-service/tsconfig.json
-      - ./tsconfig.json:/app/tsconfig.json
+    environment:
+      PORT: 3001
 
   complaint-service:
-    command: npx ts-node-dev --respawn --transpile-only apps/complaint-service/src/server.ts
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/complaint-service"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$PORT/readyz || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
     volumes:
       - ./apps/complaint-service/src:/app/apps/complaint-service/src
-      - ./apps/complaint-service/prisma:/app/apps/complaint-service/prisma
-      - ./apps/complaint-service/tsconfig.json:/app/apps/complaint-service/tsconfig.json
-      - ./tsconfig.json:/app/tsconfig.json
+    environment:
+      PORT: 3002
 
   admin-service:
-    command: npx ts-node-dev --respawn --transpile-only apps/admin-service/src/server.ts
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/admin-service"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$PORT/readyz || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
     volumes:
       - ./apps/admin-service/src:/app/apps/admin-service/src
-      - ./apps/admin-service/prisma:/app/apps/admin-service/prisma
-      - ./apps/admin-service/tsconfig.json:/app/apps/admin-service/tsconfig.json
-      - ./tsconfig.json:/app/tsconfig.json
+    environment:
+      PORT: 3003
 
   notification-service:
-    command: npx ts-node-dev --respawn --transpile-only apps/notification-service/src/server.ts
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/notification-service"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$PORT/readyz || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
     volumes:
       - ./apps/notification-service/src:/app/apps/notification-service/src
-      - ./apps/notification-service/prisma:/app/apps/notification-service/prisma
-      - ./apps/notification-service/tsconfig.json:/app/apps/notification-service/tsconfig.json
-      - ./tsconfig.json:/app/tsconfig.json
+    environment:
+      PORT: 3004
 
   media-service:
-    command: npx ts-node-dev --respawn --transpile-only apps/media-service/src/server.ts
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/media-service"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$PORT/readyz || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
     volumes:
       - ./apps/media-service/src:/app/apps/media-service/src
-      - ./apps/media-service/tsconfig.json:/app/apps/media-service/tsconfig.json
-      - ./tsconfig.json:/app/tsconfig.json
+    environment:
+      PORT: 3005
 
   web:
-    command: npm run dev --workspace=apps/web
+    build:
+      target: build
+    command: ["npm", "run", "dev", "--workspace=apps/web"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:5173/ || exit 1"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
+    environment:
+      API_PROXY_TARGET: http://gateway:3000
     volumes:
-      - ./apps/web:/app/apps/web
-      - ./packages/ui:/app/packages/ui
-      - ./packages/typescript-config:/app/packages/typescript-config
+      - ./apps/web/src:/app/apps/web/src
+      - ./apps/web/index.html:/app/apps/web/index.html

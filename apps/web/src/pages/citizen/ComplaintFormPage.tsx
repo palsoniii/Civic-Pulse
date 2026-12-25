@@ -63,7 +63,7 @@ export function ComplaintFormPage() {
         priority: values.priority as Priority | undefined,
       });
       toast.success('Complaint submitted successfully.');
-      navigate(`/complaints/${complaint.id}`);
+      void navigate(`/complaints/${complaint.id}`);
     } catch {
       setError('root', { message: 'Failed to submit complaint. Please try again.' });
     }

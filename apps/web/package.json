@@ -7,8 +7,7 @@
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173",
-    "type-check": "tsc --noEmit",
-    "lint": "echo 'web lint not configured yet'",
+    "lint": "tsc --noEmit && eslint .",
     "test": "../../scripts/test.sh apps/web"
   },
   "dependencies": {

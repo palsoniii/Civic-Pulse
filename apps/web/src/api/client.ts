@@ -1,7 +1,8 @@
 import axios from 'axios';
 import { useAuthStore, type AuthUser } from '@/stores/auth.store';
 
-const baseURL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1';
+// Same origin: nginx (or vite, in development) passes /api on, so one build works everywhere
+const baseURL = '/api/v1';
 
 const apiClient = axios.create({
   baseURL,

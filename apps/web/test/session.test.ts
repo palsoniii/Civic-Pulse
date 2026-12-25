@@ -21,10 +21,15 @@ const server = http.createServer((req, res) => {
 
 const storage = new Map<string, string>();
 const location = { href: "" };
+let origin = "";
 
 beforeAll(async () => {
   await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
-  vi.stubEnv("VITE_API_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  // The app calls its own origin, which only a browser knows
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  vi.stubGlobal("Request", class extends Request {
+    constructor(url: string, init?: RequestInit) { super(new URL(url, origin), init); }
+  });
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => storage.get(k) ?? null,
     setItem: (k: string, v: string) => storage.set(k, v),
@@ -35,10 +40,11 @@ beforeAll(async () => {
 afterAll(() => { server.close(); });
 beforeEach(() => { vi.resetModules(); storage.clear(); location.href = ""; refreshes = 0; refreshStatus = 200; alreadyUsed = 0; validToken = "new"; });
 
-const load = async () => ({
-  store: (await import("@/stores/auth.store")).useAuthStore,
-  client: await import("@/api/client"),
-});
+const load = async () => {
+  const client = await import("@/api/client");
+  client.default.defaults.baseURL = origin + client.default.defaults.baseURL;
+  return { store: (await import("@/stores/auth.store")).useAuthStore, client };
+};
 
 it("never writes the access token to browser storage (S-08)", async () => {
   const { store } = await load();

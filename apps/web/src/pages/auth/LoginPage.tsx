@@ -30,7 +30,7 @@ export function LoginPage() {
     try {
       const result = await login(values);
       toast.success('Welcome back!');
-      navigate(result.user.role === 'ADMIN' || result.user.role === 'SUPERADMIN' ? '/admin' : '/dashboard', { replace: true });
+      void navigate(result.user.role === 'ADMIN' || result.user.role === 'SUPERADMIN' ? '/admin' : '/dashboard', { replace: true });
     } catch (err) {
       setError('root', { message: getErrorMessage(err) });
     }

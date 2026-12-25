@@ -2,7 +2,6 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import { requestLogger, errorHandler, requireService } from "@civicpulse/shared-middleware";
 import { createLogger } from "@civicpulse/shared-middleware";
-import { env } from "./config/env";
 import authRoutes from "./routes/auth.routes";
 import profileRoutes from "./routes/profile.routes";
 

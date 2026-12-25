@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "npm run prisma:generate && node ../../node_modules/typescript/bin/tsc",
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "build": "npm run prisma:generate && tsc",
+    "dev": "npm run prisma:generate && ts-node-dev --respawn --transpile-only src/server.ts",
     "start": "node dist/server.js",
-    "lint": "npm run prisma:generate && node ../../node_modules/typescript/bin/tsc --noEmit",
+    "lint": "npm run prisma:generate && tsc --noEmit && eslint .",
     "test": "../../scripts/test.sh apps/notification-service",
-    "prisma:generate": "prisma generate --schema=./prisma/schema.prisma",
+    "prisma:generate": "prisma generate --no-hints --schema=./prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema=./prisma/schema.prisma",
     "db:migrate": "prisma migrate deploy --schema=./prisma/schema.prisma"
   },
@@ -20,12 +20,11 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "nodemailer": "^11.1.0",
+    "prisma": "5.22.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
-    "@types/node": "^20.0.0",
-    "prisma": "5.22.0",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.4.0"
   }

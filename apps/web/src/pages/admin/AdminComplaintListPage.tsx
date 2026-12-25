@@ -7,6 +7,7 @@ import { adminApi } from '@/api/admin.api';
 import { useComplaints, useUpdateComplaintStatus } from '@/hooks/useComplaints';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
+import { Pager } from '@/components/ui/Pager';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -30,6 +31,7 @@ const statusOptions = [
 
 export function AdminComplaintListPage() {
   const [status, setStatus] = useState<ComplaintStatus | ''>('');
+  const [page, setPage] = useState(1);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null);
@@ -39,6 +41,7 @@ export function AdminComplaintListPage() {
   const qc = useQueryClient();
   const { data: complaints, isLoading } = useComplaints({
     status: status || undefined,
+    page,
   });
   const { data: departments } = useQuery({
     queryKey: ['admin', 'departments'],
@@ -173,7 +176,10 @@ export function AdminComplaintListPage() {
           <Select
             options={statusOptions}
             value={status}
-            onChange={(e) => setStatus(e.target.value as ComplaintStatus | '')}
+            onChange={(e) => {
+              setStatus(e.target.value as ComplaintStatus | '');
+              setPage(1);
+            }}
           />
         </div>
       </div>
@@ -256,6 +262,7 @@ export function AdminComplaintListPage() {
           </div>
         )}
       </Card>
+      {!isLoading && <Pager page={page} count={complaints?.length ?? 0} onChange={setPage} />}
 
       <Modal open={assignModalOpen && !!selectedComplaint} onClose={closeAssignModal} title="Assign to Department">
         <div className="flex flex-col gap-4">

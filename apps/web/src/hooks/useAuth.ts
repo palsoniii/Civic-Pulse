@@ -34,7 +34,7 @@ export function useAuth() {
       toast.error('Could not reach the server. Close your browser if this is a shared computer.');
     } finally {
       clearAuth();
-      navigate('/login');
+      void navigate('/login');
     }
   }, [clearAuth, navigate]);
 

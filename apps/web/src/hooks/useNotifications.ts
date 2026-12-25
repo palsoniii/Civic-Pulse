@@ -33,7 +33,7 @@ export function useMarkNotificationRead() {
       return data;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: notificationKeys.mine() });
+      void qc.invalidateQueries({ queryKey: notificationKeys.mine() });
     },
   });
 }
@@ -56,7 +56,7 @@ export function useUpdateNotificationPreferences() {
       return data;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: notificationKeys.preferences() });
+      void qc.invalidateQueries({ queryKey: notificationKeys.preferences() });
     },
   });
 }

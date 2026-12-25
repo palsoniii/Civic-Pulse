@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Request, RequestHandler } from "express";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { AppError, createLogger } from "@civicpulse/shared-middleware";
 import { createRedisClient } from "@civicpulse/shared-redis";
 
@@ -29,7 +29,7 @@ interface Limit {
 
 /** Fails closed: without Redis we cannot check revoked tokens or stop password guessing. */
 function rateLimit({ limit, windowSec, key, resetOnSuccess }: Limit): RequestHandler {
-    return async (req, res, next) => {
+    const check = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         const redisKey = `ratelimit:${key(req)}:${windowSec}`;
         let count: number;
         let ttl: number;
@@ -55,6 +55,7 @@ function rateLimit({ limit, windowSec, key, resetOnSuccess }: Limit): RequestHan
         }
         next();
     };
+    return (req, res, next) => void check(req, res, next);
 }
 
 /** For signed-in users. Place after authMiddleware. */

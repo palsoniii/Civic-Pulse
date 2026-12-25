@@ -4,10 +4,9 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "node ../../node_modules/typescript/bin/tsc",
-    "dev": "node ../../node_modules/typescript/bin/tsc --watch",
-    "lint": "node ../../node_modules/typescript/bin/tsc --noEmit",
-    "test": "npm run lint"
+    "build": "tsc",
+    "dev": "tsc --watch --preserveWatchOutput",
+    "lint": "tsc --noEmit && eslint ."
   },
   "dependencies": {
     "zod": "^4.6.7"

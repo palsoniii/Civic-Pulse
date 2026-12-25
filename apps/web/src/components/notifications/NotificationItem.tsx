@@ -20,7 +20,7 @@ export function NotificationItem({ notification }: NotificationItemProps) {
       )}
       onClick={() => {
         if (!notification.read) markRead(notification.id);
-        if (notification.href) navigate(notification.href);
+        if (notification.href) void navigate(notification.href);
       }}
     >
       <div className="flex items-start justify-between gap-2">

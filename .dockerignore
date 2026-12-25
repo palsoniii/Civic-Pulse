@@ -1,15 +1,14 @@
-node_modules
 **/node_modules
-.git
-.turbo
-dist
 **/dist
-.next
-**/.next
-coverage
+**/generated
+**/.turbo
 **/coverage
-*.log
-*.tsbuildinfo
+**/*.log
 **/*.tsbuildinfo
-PROMPT_7_EXECUTION.md
-PROMPTS_5_6_EXECUTION.md
+**/.DS_Store
+.git
+.github
+docs
+# Secrets must never end up in an image
+**/.env
+**/.env.*
