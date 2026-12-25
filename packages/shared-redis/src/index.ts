@@ -16,6 +16,8 @@ export function createRedisClient(): Redis {
   _client = new Redis(url, {
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
+    // Requests must fail fast when Redis is down instead of queueing forever
+    commandTimeout: 1000,
   });
 
   _client.on("error", (err) => {
@@ -74,7 +76,8 @@ export function startConsumer(config: ConsumerConfig): void {
   const { stream, group, consumer, handler, batchSize = 10, blockMs = 2000 } = config;
   // Dedicated connection: XREADGROUP BLOCK holds its socket for up to blockMs,
   // which would stall every cache/request command sharing the singleton client.
-  const client = createRedisClient().duplicate();
+  // It also blocks for longer than a request may take, so it has no command timeout.
+  const client = createRedisClient().duplicate({ commandTimeout: undefined });
 
   const run = async (): Promise<void> => {
     while (true) {

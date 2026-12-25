@@ -20,6 +20,8 @@ const logger = createLogger("gateway");
 export function buildApp(): express.Application {
     const app = express();
 
+    // Rate limits use req.ip. Trusting more proxies than exist lets clients fake their address.
+    app.set("trust proxy", env.TRUST_PROXY);
     app.use(stripTrustedHeaders);
 
     // ── CORS ─────────────────────────────────────────────────────────────────────
