@@ -1,4 +1,4 @@
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter } from "nodemailer";
 import { createLogger } from "@civicpulse/shared-middleware";
 import type {
     ComplaintCreatedPayload,
@@ -10,7 +10,7 @@ import { prisma } from "../prisma/client";
 
 const logger = createLogger("notification-email");
 
-let transporter: nodemailer.Transporter | null = null;
+let transporter: Transporter | null = null;
 
 async function writeEmailLog(
     userId: string,
@@ -79,7 +79,7 @@ async function sendEmail({
     }
 }
 
-export async function getTransporter(): Promise<nodemailer.Transporter> {
+export async function getTransporter(): Promise<Transporter> {
     if (transporter) {
         return transporter;
     }
