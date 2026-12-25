@@ -11,16 +11,19 @@ volumes:
   pgdata-media:
   redisdata:
   storagedata:
+  prometheusdata:
 
 x-service: &service
   restart: unless-stopped
   # Longer than SHUTDOWN_DEADLINE_MS, so Docker does not kill a service that is still finishing its work
   stop_grace_period: 20s
+  mem_limit: 256m
   networks:
     - civicpulse_net
 
 x-migrate: &migrate
   command: ["prisma", "migrate", "deploy"]
+  mem_limit: 512m
   healthcheck:
     disable: true
   networks:
@@ -32,12 +35,22 @@ x-env: &env
   REDIS_URL: redis://redis:6379
   # The *-worker containers override this
   RUN_MODE: api
+  # Below mem_limit. Node does not look at that, and would be killed before it cleans up
+  NODE_OPTIONS: --max-old-space-size=160
+  # Which build this is, in metrics and traces. Give each release its own
+  APP_VERSION: ${APP_VERSION:-dev}
+  # Only for Prometheus, on the internal network. Never publish it
+  METRICS_PORT: 9464
+  # Traces go to Jaeger when COMPOSE_PROFILES is set, and nowhere otherwise
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-${COMPOSE_PROFILES:+http://jaeger:4318}}
+  TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-1}
   INTERNAL_AUTH_SECRET: ${INTERNAL_AUTH_SECRET:?is missing. Run scripts/setup.sh first}
 
 services:
   postgres-users:
     image: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       POSTGRES_DB: users_db
       POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
@@ -59,6 +72,7 @@ services:
   postgres-complaints:
     image: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       POSTGRES_DB: complaints_db
       POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
@@ -80,6 +94,7 @@ services:
   postgres-admin:
     image: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       POSTGRES_DB: admin_db
       POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
@@ -101,6 +116,7 @@ services:
   postgres-notifications:
     image: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       POSTGRES_DB: notifications_db
       POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
@@ -122,6 +138,7 @@ services:
   postgres-media:
     image: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       POSTGRES_DB: media_db
       POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
@@ -143,7 +160,9 @@ services:
   redis:
     image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    # Full means refusing new data, which the outbox survives. The default would be to grow until it is killed
+    command: redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction
+    mem_limit: 384m
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
@@ -162,6 +181,7 @@ services:
   storage:
     image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       VGW_BACKEND: posix
       VGW_BACKEND_ARG: /data
@@ -186,6 +206,7 @@ services:
   adminer:
     image: adminer:5@sha256:966e045e8896fc7046946c954a049e1da58debca1ccef4ac664d55a1f30fd062
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "127.0.0.1:8080:8080"
     networks:
@@ -354,6 +375,7 @@ services:
   storage-setup:
     build: *media-build
     command: ["node", "dist/scripts/prepare-bucket.js"]
+    mem_limit: 256m
     healthcheck:
       disable: true
     environment: &media-env
@@ -388,6 +410,7 @@ services:
 
   media-worker:
     extends: media-service
+    mem_limit: 512m # decoding a large photo takes about 300 MB
     image: ${COMPOSE_PROJECT_NAME}-media-service
     build: !reset null
     pull_policy: never
@@ -431,6 +454,7 @@ services:
 
   web:
     <<: *service
+    mem_limit: 64m
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
@@ -441,3 +465,79 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+
+  # Dashboards, metrics and traces. Start them with COMPOSE_PROFILES=observability, see README.md
+  prometheus:
+    image: prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9
+    profiles: [observability]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheusdata:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+    networks:
+      - civicpulse_net
+
+  # Only shows the dashboards in this repository, so it needs no login and keeps no data
+  grafana:
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    profiles: [observability]
+    restart: unless-stopped
+    environment:
+      GOMEMLIMIT: 400MiB
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/civicpulse/dashboards/overview.json
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./infra/observability/grafana/provisioning.yml:/etc/grafana/provisioning/datasources/civicpulse.yml:ro
+      - ./infra/observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/civicpulse.yml:ro
+      - ./infra/observability/grafana/dashboards:/etc/civicpulse/dashboards:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+    networks:
+      - civicpulse_net
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    profiles: [observability]
+    restart: unless-stopped
+    # shortcut: traces are kept in memory and gone after a restart, give Jaeger a disk when that hurts
+    command: ["--set=extensions.jaeger_storage.backends.some_storage.memory.max_traces=5000"]
+    environment:
+      GOMEMLIMIT: 200MiB
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:16686:16686"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:13133/status"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+    networks:
+      - civicpulse_net

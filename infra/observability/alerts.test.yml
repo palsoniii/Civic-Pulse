@@ -1,0 +1,97 @@
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: errors in the new version only
+    interval: 15s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{service="gateway",version="new",status="200"}', values: "0+9x60" }
+      - { series: 'http_request_duration_seconds_count{service="gateway",version="new",status="503"}', values: "0+1x60" }
+      - { series: 'http_request_duration_seconds_count{service="gateway",version="old",status="200"}', values: "0+99x60" }
+      - { series: 'http_request_duration_seconds_count{service="gateway",version="old",status="500"}', values: "0+1x60" }
+      # Mistakes of clients are not ours
+      - { series: 'http_request_duration_seconds_count{service="user-service",version="new",status="401"}', values: "0+9x60" }
+      # One failed request at night is no outage
+      - { series: 'http_request_duration_seconds_count{service="admin-service",version="new",status="500"}', values: "0x20 1x40" }
+    alert_rule_test:
+      - { eval_time: 1m, alertname: HighErrorRate }
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical, service: gateway, version: new }
+            exp_annotations: { summary: "gateway new fails 10% of its requests" }
+
+  - name: slow requests
+    interval: 15s
+    input_series:
+      - { series: 'http_request_duration_seconds_bucket{service="gateway",version="new",le="1"}', values: "0+5x60" }
+      - { series: 'http_request_duration_seconds_bucket{service="gateway",version="new",le="2.5"}', values: "0+10x60" }
+      - { series: 'http_request_duration_seconds_bucket{service="gateway",version="new",le="+Inf"}', values: "0+10x60" }
+      - { series: 'http_request_duration_seconds_count{service="gateway",version="new"}', values: "0+10x60" }
+      - { series: 'http_request_duration_seconds_bucket{service="gateway",version="old",le="1"}', values: "0+10x60" }
+      - { series: 'http_request_duration_seconds_bucket{service="gateway",version="old",le="2.5"}', values: "0+10x60" }
+      - { series: 'http_request_duration_seconds_bucket{service="gateway",version="old",le="+Inf"}', values: "0+10x60" }
+      - { series: 'http_request_duration_seconds_count{service="gateway",version="old"}', values: "0+10x60" }
+    alert_rule_test:
+      - { eval_time: 4m, alertname: SlowRequests }
+      - eval_time: 12m
+        alertname: SlowRequests
+        exp_alerts:
+          - exp_labels: { severity: warning, service: gateway, version: new }
+            exp_annotations: { summary: "One in 20 requests to gateway new takes longer than 2.35s" }
+
+  - name: services that stop
+    interval: 15s
+    input_series:
+      # Both copies at first. Then one is taken away, which is fine
+      - { series: 'up{job="civicpulse",app="gateway",instance="a"}', values: "1x20 _x60" }
+      - { series: 'up{job="civicpulse",app="gateway",instance="b"}', values: "1x80" }
+      # The container is gone
+      - { series: 'up{job="civicpulse",app="admin-worker",instance="c"}', values: "1x20 _x60" }
+      # The container is there and does not answer
+      - { series: 'up{job="civicpulse",app="user-worker",instance="d"}', values: "1x20 0x60" }
+    alert_rule_test:
+      - { eval_time: 5m, alertname: ServiceDown }
+      - eval_time: 12m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, app: admin-worker }
+            exp_annotations: { summary: "No copy of admin-worker is running" }
+          - exp_labels: { severity: critical, app: user-worker }
+            exp_annotations: { summary: "No copy of user-worker is running" }
+
+  - name: an outbox that fills up
+    interval: 15s
+    input_series:
+      # Every process of the service reports it, so it must not count twice
+      - { series: 'outbox_oldest_age_seconds{service="complaint-service",stream="complaints:events",run_mode="api"}', values: "0+15x40" }
+      - { series: 'outbox_oldest_age_seconds{service="complaint-service",stream="complaints:events",run_mode="worker"}', values: "0+15x40" }
+      - { series: 'outbox_oldest_age_seconds{service="user-service",stream="user:events",run_mode="api"}', values: "0 45 0 50 0x36" }
+    alert_rule_test:
+      - { eval_time: 2m, alertname: OutboxNotDraining }
+      - eval_time: 5m
+        alertname: OutboxNotDraining
+        exp_alerts:
+          - exp_labels: { severity: critical, service: complaint-service, stream: "complaints:events" }
+            exp_annotations: { summary: "complaint-service has not published an event for 5m 0s. Check its worker and Redis" }
+
+  - name: dead letters
+    interval: 15s
+    input_series:
+      # Old ones are known. A new one comes after 5 minutes
+      - { series: 'event_dead_letters_added{stream="complaints:events",instance="a"}', values: "3x20 4x60" }
+      # The worker stopped, and the one after it starts with the new dead letter already there
+      - { series: 'event_dead_letters_added{stream="media:events",instance="a"}', values: "0x18 _x62" }
+      - { series: 'event_dead_letters_added{stream="media:events",instance="b"}', values: "_x19 1x61" }
+      - { series: 'event_dead_letters_added{stream="user:events",instance="a"}', values: "2x80" }
+    alert_rule_test:
+      - { eval_time: 4m, alertname: NewDeadLetter }
+      - eval_time: 5m30s
+        alertname: NewDeadLetter
+        exp_alerts:
+          - exp_labels: { severity: critical, stream: "complaints:events" }
+            exp_annotations: { summary: "An event in complaints:events failed for good. See docs/adr/0003-event-retries.md for how to look at it and replay it" }
+          - exp_labels: { severity: critical, stream: "media:events" }
+            exp_annotations: { summary: "An event in media:events failed for good. See docs/adr/0003-event-retries.md for how to look at it and replay it" }
+      # Quiet again after 10 minutes, so the next one is noticed too
+      - { eval_time: 18m, alertname: NewDeadLetter }
