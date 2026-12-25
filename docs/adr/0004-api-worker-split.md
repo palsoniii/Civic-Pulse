@@ -12,9 +12,9 @@ On SIGTERM a service reports not ready, waits `SHUTDOWN_DRAIN_MS` (2 s) for the 
 
 ## Consequences: replacing a version
 1. Run the migrations of the new version. They only add, so the old version keeps working.
-2. Start the new stack with `RUN_MODE=api`.
+2. Start the new stack without its workers: `docker compose up -d --wait web` starts everything the web app needs, and no worker.
 3. Move traffic to it, then stop the old stack.
-4. Start the new workers.
+4. Start the new workers: `docker compose up -d --wait`.
 
 **Keep this order for the first release after `11f445f`.** That version publishes without locks and keeps its "already handled" markers in Redis. If its workers overlap with new ones, an event can take effect twice. Events wait in the outbox during step 3, so notifications are late by that time, not lost.
 

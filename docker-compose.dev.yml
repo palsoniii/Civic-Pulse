@@ -27,7 +27,11 @@ services:
     volumes:
       - ./apps/user-service/src:/app/apps/user-service/src
     environment:
+      RUN_MODE: both
       PORT: 3001
+
+  user-worker:
+    scale: 0 # user-service does both here
 
   complaint-service:
     build:
@@ -41,7 +45,11 @@ services:
     volumes:
       - ./apps/complaint-service/src:/app/apps/complaint-service/src
     environment:
+      RUN_MODE: both
       PORT: 3002
+
+  complaint-worker:
+    scale: 0 # complaint-service does both here
 
   admin-service:
     build:
@@ -55,7 +63,11 @@ services:
     volumes:
       - ./apps/admin-service/src:/app/apps/admin-service/src
     environment:
+      RUN_MODE: both
       PORT: 3003
+
+  admin-worker:
+    scale: 0 # admin-service does both here
 
   notification-service:
     build:
@@ -69,7 +81,11 @@ services:
     volumes:
       - ./apps/notification-service/src:/app/apps/notification-service/src
     environment:
+      RUN_MODE: both
       PORT: 3004
+
+  notification-worker:
+    scale: 0 # notification-service does both here
 
   media-service:
     build:

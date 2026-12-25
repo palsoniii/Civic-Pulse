@@ -28,8 +28,8 @@ x-env: &env
   NODE_ENV: ${NODE_ENV:-development}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   REDIS_URL: redis://redis:6379
-  # api, worker or both
-  RUN_MODE: ${RUN_MODE:-both}
+  # The *-worker containers override this
+  RUN_MODE: api
   INTERNAL_AUTH_SECRET: ${INTERNAL_AUTH_SECRET:?is missing. Run scripts/setup.sh first}
 
 services:
@@ -170,6 +170,15 @@ services:
       user-migrate:
         condition: service_completed_successfully
 
+  # Every *-worker is its service's image doing the background work: events, outbox, email
+  user-worker:
+    extends: user-service
+    image: ${COMPOSE_PROJECT_NAME}-user-service
+    build: !reset null
+    pull_policy: never
+    environment:
+      RUN_MODE: worker
+
   complaint-migrate:
     <<: *migrate
     build: &complaint-build
@@ -195,6 +204,14 @@ services:
         condition: service_healthy
       complaint-migrate:
         condition: service_completed_successfully
+
+  complaint-worker:
+    extends: complaint-service
+    image: ${COMPOSE_PROJECT_NAME}-complaint-service
+    build: !reset null
+    pull_policy: never
+    environment:
+      RUN_MODE: worker
 
   admin-migrate:
     <<: *migrate
@@ -222,6 +239,14 @@ services:
         condition: service_healthy
       admin-migrate:
         condition: service_completed_successfully
+
+  admin-worker:
+    extends: admin-service
+    image: ${COMPOSE_PROJECT_NAME}-admin-service
+    build: !reset null
+    pull_policy: never
+    environment:
+      RUN_MODE: worker
 
   notification-migrate:
     <<: *migrate
@@ -253,6 +278,14 @@ services:
         condition: service_healthy
       notification-migrate:
         condition: service_completed_successfully
+
+  notification-worker:
+    extends: notification-service
+    image: ${COMPOSE_PROJECT_NAME}-notification-service
+    build: !reset null
+    pull_policy: never
+    environment:
+      RUN_MODE: worker
 
   media-service:
     <<: *service
