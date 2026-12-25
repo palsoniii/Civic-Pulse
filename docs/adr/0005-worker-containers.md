@@ -15,4 +15,4 @@
 - With workers stopped, requests keep working and events wait in the outbox. With an API stopped, its worker carries on.
 - Any number of workers can run: each event still takes effect once ([ADR 3](0003-event-retries.md)).
 - Four more Node.js processes: about 135 MiB in total, in a stack that uses about 480 MiB when idle.
-- A stopped worker is easy to miss, because requests still succeed. Alerts have to cover it.
+- A stopped worker is easy to miss, because requests still succeed. The `ServiceDown` and `OutboxNotDraining` alerts cover it ([ADR 7](0007-observability.md)).
