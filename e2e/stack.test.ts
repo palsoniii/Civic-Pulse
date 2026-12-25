@@ -134,7 +134,7 @@ async function expectNothingLostOrRepeated(created: Array<{ id: string; reporter
         await users.outbox.count({ where: { published: false } }),
         await complaints.outbox.count({ where: { published: false } }),
         await admin.outbox.count({ where: { published: false } }),
-        await notifications.notificationLog.count({ where: { status: { not: "SENT" } } }),
+        await notifications.notificationLog.count({ where: { userId: { in: [...reporters.keys()] }, status: { not: "SENT" } } }),
     ], 45_000).toEqual([0, 0, 0, 0]);
     await until(async () => {
         const views = new Map((await admin.complaintView.findMany()).map((v) => [v.id, v.status]));

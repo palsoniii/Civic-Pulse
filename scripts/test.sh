@@ -21,7 +21,7 @@ run() {
   cd "$1"
   if [ -f prisma/schema.prisma ]; then
     export DATABASE_URL="postgresql://test:test@127.0.0.1:55432/$(basename "$1")"
-    prisma generate && prisma migrate deploy
+    prisma generate && prisma migrate deploy || return 1 # set -e does not work here, see the caller
   fi
   vitest run
 }

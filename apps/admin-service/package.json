@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "npm run prisma:generate && tsc",
-    "dev": "npm run prisma:generate && ts-node-dev --respawn --transpile-only src/server.ts",
+    "dev": "npm run prisma:generate && node --watch -r ts-node/register/transpile-only src/server.ts",
     "start": "node dist/server.js",
     "lint": "npm run prisma:generate && tsc --noEmit && eslint .",
     "test": "../../scripts/test.sh apps/admin-service",
@@ -31,7 +31,6 @@
   "devDependencies": {
     "@types/express": "^4.17.21",
     "ts-node": "^10.9.2",
-    "ts-node-dev": "^2.0.0",
     "typescript": "^5.4.0"
   }
 }

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "tsc",
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "dev": "node --watch -r ts-node/register/transpile-only src/server.ts",
     "start": "node dist/server.js",
     "lint": "tsc --noEmit && eslint ."
   },
@@ -17,7 +17,7 @@
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
-    "ts-node-dev": "^2.0.0",
+    "ts-node": "^10.9.2",
     "typescript": "^5.4.0"
   }
 }
