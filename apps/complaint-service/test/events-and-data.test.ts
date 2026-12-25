@@ -94,3 +94,10 @@ describe("invalid input is a 400 (D-14)", () => {
         expect((await post(JSON.stringify({ description: "x".repeat(200_000) }))).status).toBe(413);
     });
 });
+
+it("skips no row when the cursor row no longer matches the filter", async () => {
+    const [first, second] = [await create(), await create()];
+    await setStatus(second, "IN_PROGRESS");
+    const { body } = await list(`?status=OPEN&limit=1&cursor=${second}`);
+    expect(body.data.map((c: { id: string }) => c.id)).toEqual([first]);
+});

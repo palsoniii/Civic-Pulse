@@ -78,10 +78,17 @@ export async function listComplaints({ category, status, page, limit, cursor }: 
         ...(category ? { category } : {}),
     };
 
+    // Not Prisma's cursor: that loses a row when the cursor row has stopped matching the filter
+    const last = cursor ? await prisma.complaint.findUnique({ where: { id: cursor }, select: { createdAt: true } }) : null;
+    if (cursor && !last) throw new AppError(400, "Unknown cursor", "INVALID_CURSOR");
+    const after = last && {
+        OR: [{ createdAt: { lt: last.createdAt } }, { createdAt: last.createdAt, id: { lt: cursor } }],
+    };
+
     const [data, total] = await Promise.all([
         prisma.complaint.findMany({
-            where,
-            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip: (page - 1) * limit }),
+            where: { ...where, ...after },
+            skip: after ? 0 : (page - 1) * limit,
             take: limit,
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         }),

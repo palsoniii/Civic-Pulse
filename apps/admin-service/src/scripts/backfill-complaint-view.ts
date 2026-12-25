@@ -38,33 +38,21 @@ async function fetchAfter(cursor?: string): Promise<ComplaintRecord[]> {
 }
 
 async function upsertComplaint(complaint: ComplaintRecord): Promise<"created" | "updated" | "skipped"> {
+    const { id, reporterId, category, priority, status } = complaint;
     const updatedAt = new Date(complaint.updatedAt);
-    const existing = await prisma.complaintView.findUnique({ where: { id: complaint.id } });
 
-    if (!existing) {
-        await prisma.complaintView.create({
-            data: {
-                id: complaint.id,
-                reporterId: complaint.reporterId,
-                category: complaint.category,
-                priority: complaint.priority,
-                status: complaint.status,
-                createdAt: new Date(complaint.createdAt),
-                updatedAt,
-            },
-        });
-        return "created";
-    }
-
-    if (existing.updatedAt >= updatedAt) {
-        return "skipped";
-    }
-
-    await prisma.complaintView.update({
-        where: { id: complaint.id },
-        data: { status: complaint.status, priority: complaint.priority, updatedAt },
+    // Live events change these rows meanwhile, so the database decides which data is newer
+    const created = await prisma.complaintView.createMany({
+        data: [{ id, reporterId, category, priority, status, createdAt: new Date(complaint.createdAt), updatedAt }],
+        skipDuplicates: true,
     });
-    return "updated";
+    if (created.count) return "created";
+
+    const updated = await prisma.complaintView.updateMany({
+        where: { id, updatedAt: { lt: updatedAt } },
+        data: { status, priority, updatedAt },
+    });
+    return updated.count ? "updated" : "skipped";
 }
 
 async function main(): Promise<void> {
