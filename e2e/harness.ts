@@ -37,7 +37,7 @@ async function freePort(): Promise<number> {
 
 type Mode = "api" | "worker";
 
-export interface Instance { service: string; mode: Mode; url: string; process: ChildProcess; exit: Promise<number | null>; ready: boolean; log: string }
+export interface Instance { service: string; mode: Mode; url: string; metricsUrl: string; process: ChildProcess; exit: Promise<number | null>; ready: boolean; log: string }
 
 /** Accepts every mail and remembers it, unless told to refuse. */
 export class MailServer {
@@ -108,10 +108,44 @@ class StorageProxy {
     stop(): void { this.set("down"); this.server.close(); }
 }
 
+interface OtlpSpan {
+    traceId: string; spanId: string; parentSpanId?: string; name: string;
+    startTimeUnixNano: string; endTimeUnixNano: string;
+}
+
+/** Takes in traces and remembers them, unless told to refuse or to never answer. */
+class Collector {
+    port = 0;
+    mode: "up" | "refusing" | "hanging" = "up";
+    readonly spans: Array<OtlpSpan & { service: string }> = [];
+    /** Everything received, word for word */
+    raw = "";
+    private readonly server = http.createServer((req, res) => {
+        if (this.mode === "refusing") { req.socket.destroy(); return; }
+        if (this.mode === "hanging") { req.resume(); return; }
+        let body = "";
+        req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+            this.raw += body;
+            for (const { resource, scopeSpans } of JSON.parse(body).resourceSpans) {
+                const service = resource.attributes.find((a: { key: string }) => a.key === "service.name").value.stringValue;
+                for (const { spans } of scopeSpans) this.spans.push(...spans.map((span: OtlpSpan) => ({ ...span, service })));
+            }
+            res.writeHead(200, { "content-type": "application/json" }).end("{}");
+        });
+    });
+
+    async start(): Promise<void> {
+        await new Promise<void>((resolve) => { this.server.listen(0, "127.0.0.1", resolve); });
+        this.port = (this.server.address() as AddressInfo).port;
+    }
+    stop(): void { this.server.close(); this.server.closeAllConnections(); }
+}
+
 /** All services as real processes, API and workers apart, any number of each. A load balancer that follows /readyz spreads requests over the APIs. */
 export class Stack {
     readonly mail = new MailServer();
     readonly storage = new StorageProxy();
+    readonly collector = new Collector();
     instances: Instance[] = [];
     private readonly balancers: Record<string, string> = {};
     private readonly servers: http.Server[] = [];
@@ -133,6 +167,7 @@ export class Stack {
         for (const service of SERVICES) this.balancers[service] = await this.balance(service);
         await this.mail.start();
         await this.storage.start();
+        await this.collector.start();
         // Not the Sync version: the storage proxy runs in this process
         await promisify(execFile)(process.execPath, ["dist/scripts/prepare-bucket.js"], {
             cwd: path.join(ROOT, "apps/media-service"), env: { ...process.env, ...this.env("media-service") },
@@ -180,16 +215,17 @@ export class Stack {
     }
 
     async launch(service: string, mode: Mode): Promise<Instance> {
-        const port = await freePort();
+        const [port, metricsPort] = [await freePort(), await freePort()];
         const child = spawn(process.execPath, ["dist/server.js"], {
             cwd: path.join(ROOT, "apps", service),
             env: {
                 ...this.env(service), PATH: process.env.PATH, PORT: String(port),
                 SHUTDOWN_DRAIN_MS: "500", RUN_MODE: mode,
+                METRICS_PORT: String(metricsPort), APP_VERSION: "e2e", OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${this.collector.port}`,
             },
         });
         const instance: Instance = {
-            service, mode, url: `http://127.0.0.1:${port}`, process: child, ready: false, log: "",
+            service, mode, url: `http://127.0.0.1:${port}`, metricsUrl: `http://127.0.0.1:${metricsPort}/metrics`, process: child, ready: false, log: "",
             exit: new Promise((resolve) => { child.on("exit", (code) => resolve(code)); }),
         };
         child.stdout.on("data", (chunk) => { instance.log += chunk; });
@@ -218,11 +254,12 @@ export class Stack {
         for (const server of this.servers) { server.close(); server.closeAllConnections(); }
         this.mail.stop();
         this.storage.stop();
+        this.collector.stop();
         return codes;
     }
 
     /** A request to the public address, the way a browser would send it. */
-    async call(method: string, url: string, token?: string, body?: unknown) {
+    async call(method: string, url: string, token?: string, body?: unknown, headers: Record<string, string> = {}) {
         const res = await fetch(`${this.balancers.gateway}/api/v1${url}`, {
             method,
             headers: {
@@ -230,11 +267,12 @@ export class Stack {
                 "x-forwarded-for": `10.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}`,
                 ...(token ? { authorization: `Bearer ${token}` } : {}),
                 ...(body === undefined ? {} : { "content-type": "application/json" }),
+                ...headers,
             },
             body: body === undefined ? undefined : JSON.stringify(body),
         });
         const text = await res.text();
-        return { status: res.status, body: (text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text) as ReturnType<typeof JSON.parse> };
+        return { status: res.status, headers: res.headers, body: (text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text) as ReturnType<typeof JSON.parse> };
     }
 
     async signUp(): Promise<{ id: string; email: string; token: string }> {

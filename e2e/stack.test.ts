@@ -298,6 +298,137 @@ it("handles each event once although both workers take part and every event is d
     expect(active).toHaveLength(2);
 });
 
+describe("observability", () => {
+    const metrics = (service: string, mode: "api" | "worker" = "api") =>
+        Promise.all(stack.only(service, mode).map(async (i) => (await fetch(i.metricsUrl)).text()));
+    /** The sum over all instances of every series that has these parts */
+    const total = async (service: string, mode: "api" | "worker", ...parts: string[]) =>
+        (await metrics(service, mode)).join("\n").split("\n").filter((line) => parts.every((part) => line.includes(part)))
+            .reduce((sum, line) => sum + Number(line.slice(line.lastIndexOf(" "))), 0);
+    const spansOf = (traceId: string) => stack.collector.spans.filter((s) => s.traceId === traceId);
+    afterEach(() => { stack.collector.mode = "up"; });
+
+    it("follows a complaint from the request to the email in one trace", async () => {
+        const citizen = await stack.signUp();
+        const { headers, body } = await stack.call("POST", "/complaints", citizen.token, newComplaint);
+        const traceId = headers.get("x-trace-id")!;
+        expect(traceId).toMatch(/^[0-9a-f]{32}$/);
+        expect(headers.get("x-route")).toBeNull();
+
+        const names = () => spansOf(traceId).map((s) => `${s.service}: ${s.name}`).sort();
+        await until(async () => names()).toEqual([
+            "admin-service: complaint.created admin-projection-group",
+            "complaint-service: POST /api/v1/complaints",
+            "complaint-service: outbox complaint.created",
+            "gateway: POST /api/v1/complaints",
+            "notification-service: complaint.created notification-group",
+            "notification-service: send EMAIL",
+        ]);
+        // One tree: a single root, and nobody's parent is missing
+        const spans = spansOf(traceId);
+        const roots = spans.filter((s) => !s.parentSpanId);
+        expect(roots.map((s) => s.service)).toEqual(["gateway"]);
+        const ids = new Set(spans.map((s) => s.spanId));
+        expect(spans.filter((s) => s.parentSpanId && !ids.has(s.parentSpanId))).toEqual([]);
+
+        // The same id is in the log lines of every service that took part
+        for (const service of ["gateway", "complaint-service"]) {
+            expect(stack.only(service, "api").map((i) => i.log).join("")).toContain(`"trace_id":"${traceId}"`);
+        }
+        expect(body.id).toBeTruthy();
+    });
+
+    it("keeps an id that the client sends, but not its trace", async () => {
+        const citizen = await stack.signUp();
+        const foreign = "a".repeat(32);
+        const { headers } = await stack.call("GET", "/complaints/my", citizen.token, undefined, {
+            "x-trace-id": "my-own-id", traceparent: `00-${foreign}-${"b".repeat(16)}-01`,
+        });
+        expect(headers.get("x-trace-id")).toBe("my-own-id");
+        const line = () => stack.only("gateway", "api").flatMap((i) => i.log.split("\n")).find((l) => l.includes('"request_id":"my-own-id"'));
+        await until(async () => line()).toBeTruthy(); // the log arrives through a pipe, a moment after the answer
+        const { trace_id: traceId } = JSON.parse(line()!) as { trace_id: string };
+        await until(async () => spansOf(traceId).length).toBe(2);
+        expect(spansOf(foreign)).toEqual([]);
+    });
+
+    it("counts requests by route, and events by outcome", async () => {
+        const citizen = await stack.signUp();
+        const { body: { id } } = await stack.call("POST", "/complaints", citizen.token, newComplaint);
+        const byRoute = (service: string) => total(service, "api", "http_request_duration_seconds_count", 'method="GET"', 'route="/api/v1/complaints/:id"', 'status="200"');
+        const before = await Promise.all([byRoute("gateway"), byRoute("complaint-service")]);
+        for (let i = 0; i < 3; i += 1) await stack.call("GET", `/complaints/${id}`, citizen.token);
+        await until(() => Promise.all([byRoute("gateway"), byRoute("complaint-service")])).toEqual(before.map((n) => n + 3));
+
+        // Errors keep their route as well
+        const missing = () => total("gateway", "api", "http_request_duration_seconds_count", 'route="/api/v1/complaints/:id"', 'status="404"');
+        const missingBefore = await missing();
+        await stack.call("GET", `/complaints/${randomUUID()}`, citizen.token);
+        await until(missing).toBe(missingBefore + 1);
+
+        expect(await total("notification-service", "worker", "event_handler_duration_seconds_count", 'group="notification-group"', 'outcome="success"')).toBeGreaterThan(0);
+        const [text] = await metrics("complaint-service", "worker");
+        for (const name of ["outbox_waiting", "outbox_oldest_age_seconds", "event_consumer_lag", "event_pending", "event_dead_letters", "event_dead_letters_added", "process_resident_memory_bytes", "nodejs_eventloop_lag_seconds"]) {
+            expect(text, name).toMatch(new RegExp(`^${name}\\{.*service="complaint-service",run_mode="worker",version="e2e"\\} \\d`, "m"));
+        }
+        // Not on the public port
+        expect((await fetch(`${stack.only("gateway", "api")[0].url}/metrics`)).status).toBe(404);
+    });
+
+    it("shows events piling up in the outbox while its workers are gone", async () => {
+        const citizen = await stack.signUp();
+        await Promise.all(stack.only("complaint-service", "worker").map((i) => stack.terminate(i)));
+        await stack.call("POST", "/complaints", citizen.token, newComplaint);
+        await sleep(1100);
+        const [text] = await metrics("complaint-service");
+        expect(Number(/^outbox_waiting\{.*\} (.*)$/m.exec(text)?.[1])).toBeGreaterThanOrEqual(1);
+        expect(Number(/^outbox_oldest_age_seconds\{.*\} (.*)$/m.exec(text)?.[1])).toBeGreaterThan(1);
+        await Promise.all([stack.launch("complaint-service", "worker"), stack.launch("complaint-service", "worker")]);
+        await until(async () => /^outbox_waiting\{.*\} (.*)$/m.exec((await metrics("complaint-service"))[0])?.[1]).toBe("0");
+    });
+
+    it.each(["refusing", "hanging"] as const)("answers as fast as ever while the trace collector is %s", async (mode) => {
+        const citizen = await stack.signUp();
+        const measure = async () => {
+            const times: number[] = [];
+            for (let i = 0; i < 40; i += 1) {
+                const start = performance.now();
+                expect((await stack.call("GET", "/complaints/my", citizen.token)).status).toBe(200);
+                times.push(performance.now() - start);
+            }
+            return times.sort((a, b) => a - b)[20];
+        };
+        const normal = await measure();
+        stack.collector.mode = mode;
+        await sleep(5500); // the first batch has run into the problem by now
+        expect(await measure()).toBeLessThan(normal + 50);
+        expect((await stack.call("POST", "/complaints", citizen.token, newComplaint)).status).toBe(201);
+        await until(async () => stack.mail.mails.filter((m) => m.to === citizen.email).length).toBe(2);
+        // Nor does it hold up a shutdown
+        const [victim] = stack.only("complaint-service", "api");
+        const start = performance.now();
+        expect(await stack.terminate(victim)).toBe(0);
+        expect(performance.now() - start).toBeLessThan(5000);
+        await stack.launch("complaint-service", "api");
+    });
+
+    it("has no personal data in metrics or traces", async () => {
+        const citizen = await stack.signUp();
+        const description = `Secret ${randomUUID()} description`;
+        const { headers, body: { id } } = await stack.call("POST", "/complaints", citizen.token, { ...newComplaint, description });
+        await stack.call("GET", `/complaints/${id}`, citizen.token);
+        await stack.call("GET", `/users/${citizen.id}/profile`, citizen.token);
+        await stack.call("GET", `/nope/${citizen.email}`, citizen.token);
+        await until(async () => spansOf(headers.get("x-trace-id")!).length).toBe(6);
+        await sleep(5500); // everything else is sent by now
+        const everything = stack.collector.raw + (await Promise.all(["gateway", ...DATABASE_SERVICES].map((s) => metrics(s)))).flat().join("")
+            + (await Promise.all(DATABASE_SERVICES.map((s) => metrics(s, "worker")))).flat().join("");
+        expect(everything).toContain("/api/v1/users/:id/profile");
+        for (const secret of [citizen.email, citizen.id, citizen.token, id, description]) expect(everything.includes(secret), secret).toBe(false);
+        expect(everything).not.toMatch(/@example\.com|eyJ|[0-9a-f]{8}-[0-9a-f]{4}-4/);
+    });
+});
+
 describe("photos", () => {
     let citizen: User;
     let complaintId: string;
