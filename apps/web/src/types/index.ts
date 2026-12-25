@@ -63,6 +63,13 @@ export interface Complaint {
   }>;
 }
 
+/** One of your own photos on its way to a complaint */
+export interface PhotoUpload {
+  id: string;
+  status: 'PROCESSING' | 'READY' | 'FAILED';
+  error?: string | null;
+}
+
 export interface ComplaintHistory {
   id: string;
   complaintId: string;

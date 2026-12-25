@@ -11,7 +11,7 @@ import { formatCategory, formatPriority } from '@/utils/formatStatus';
 
 export function ComplaintDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: complaint, isLoading } = useComplaint(id!);
+  const { data: complaint, isLoading, unfinishedPhotos } = useComplaint(id!);
   const { data: history } = useComplaintHistory(id!);
 
   if (isLoading) return <FullPageSpinner />;
@@ -85,11 +85,11 @@ export function ComplaintDetailPage() {
             </dl>
           </Card>
 
-          {complaint.mediaRefs?.length ? (
+          {complaint.mediaRefs?.length || unfinishedPhotos.length ? (
             <Card>
-              <CardTitle className="mb-3">Media</CardTitle>
+              <CardTitle className="mb-3">Photos</CardTitle>
               <div className="grid gap-3 sm:grid-cols-2">
-                {complaint.mediaRefs.map((media) => (
+                {complaint.mediaRefs?.map((media) => (
                   <a
                     key={media.id}
                     href={media.mediaUrl}
@@ -103,6 +103,19 @@ export function ComplaintDetailPage() {
                       className="h-40 w-full object-cover"
                     />
                   </a>
+                ))}
+                {unfinishedPhotos.map((photo) => (
+                  <div
+                    key={photo.id}
+                    role="status"
+                    className="flex h-40 items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 text-center text-sm"
+                  >
+                    {photo.status === 'FAILED' ? (
+                      <span className="text-danger-700">{photo.error ?? 'This photo could not be added.'}</span>
+                    ) : (
+                      <span className="text-gray-500">Preparing photo…</span>
+                    )}
+                  </div>
                 ))}
               </div>
             </Card>
