@@ -1,8 +1,9 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import axios from "axios";
-import { requestLogger, errorHandler } from "@civicpulse/shared-middleware";
+import { requestLogger, errorHandler, readiness, AppError } from "@civicpulse/shared-middleware";
 import { createLogger } from "@civicpulse/shared-middleware";
 import { createRedisClient } from "@civicpulse/shared-redis";
 import { env } from "./config/env";
@@ -16,12 +17,14 @@ import notificationsRouter from "./routes/notifications.routes";
 import mediaRouter from "./routes/media.routes";
 
 const logger = createLogger("gateway");
+const ready = readiness(logger, () => createRedisClient().ping());
 
 export function buildApp(): express.Application {
     const app = express();
 
     // Rate limits use req.ip. Trusting more proxies than exist lets clients fake their address.
     app.set("trust proxy", env.TRUST_PROXY);
+    app.use(helmet());
     app.use(stripTrustedHeaders);
 
     // ── CORS ─────────────────────────────────────────────────────────────────────
@@ -33,7 +36,7 @@ export function buildApp(): express.Application {
                 if (!origin || allowedOrigins.includes(origin)) {
                     callback(null, true);
                 } else {
-                    callback(new Error(`CORS: origin ${origin} not allowed`));
+                    callback(new AppError(403, "Origin not allowed", "CORS_ORIGIN_DENIED"));
                 }
             },
             credentials: true, // required for cookie-based refresh token
@@ -78,15 +81,7 @@ export function buildApp(): express.Application {
         });
     });
 
-    app.get("/ready", async (_req, res) => {
-        try {
-            const redis = createRedisClient();
-            await redis.ping();
-            res.status(200).json({ status: "ok" });
-        } catch (error) {
-            res.status(503).json({ status: "error", detail: String(error) });
-        }
-    });
+    app.get("/ready", ready);
 
     // ── Route groups ──────────────────────────────────────────────────────────────
     app.use("/api/v1/users", usersRouter);

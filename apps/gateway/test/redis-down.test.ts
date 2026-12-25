@@ -16,6 +16,7 @@ it.each([
         gw.call("POST", "/api/v1/users/refresh"),
     ]);
     expect(results.map((r) => r.status)).toEqual([503, 503, 503, 503]);
+    expect(results[0].body).toEqual({ status: "error" }); // no hostnames or error text (S-18)
     expect(Date.now() - start).toBeLessThan(3000);
     expect((await gw.call("GET", "/api/v1/complaints", { authorization: "Bearer junk" })).status).toBe(401);
     await gw.close();

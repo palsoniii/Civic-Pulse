@@ -29,6 +29,9 @@ export function createServiceProxy(target: string) {
                      proxyReq.write(bodyData);
                  }
             },
+            proxyRes: (proxyRes: IncomingMessage) => {
+                delete proxyRes.headers["x-powered-by"];
+            },
             error: (_error, req, res) => {
                 const response = res as ServerResponse;
                 const traceId = req.headers["x-trace-id"];

@@ -1,6 +1,6 @@
 import express from "express";
 import cookieParser from "cookie-parser";
-import { requestLogger, errorHandler, requireService } from "@civicpulse/shared-middleware";
+import { requestLogger, errorHandler, requireService, readiness } from "@civicpulse/shared-middleware";
 import { createLogger } from "@civicpulse/shared-middleware";
 import { prisma } from "./prisma/client";
 import { createRedisClient } from "@civicpulse/shared-redis";
@@ -12,6 +12,8 @@ export function buildApp(): express.Application {
     const app = express();
     const logger = createLogger("user-service");
 
+    const ready = readiness(logger, () => prisma.$queryRaw`SELECT 1`, () => createRedisClient().ping());
+
     // ── Middleware ────────────────────────────────
     app.use(express.json());
     app.use(cookieParser());
@@ -22,16 +24,7 @@ export function buildApp(): express.Application {
         res.status(200).json({ status: "ok" });
     });
 
-    app.get("/api/v1/users/ready", async (_req, res) => {
-        try {
-            await prisma.$queryRaw`SELECT 1`;
-            const redis = createRedisClient();
-            await redis.ping();
-            res.status(200).json({ status: "ok" });
-        } catch (err) {
-            res.status(503).json({ status: "error", detail: String(err) });
-        }
-    });
+    app.get("/api/v1/users/ready", ready);
 
     // ── Routes ────────────────────────────────────
     app.use("/api/v1/users", requireService("gateway"));

@@ -1,10 +1,11 @@
 import express from "express";
-import { requestLogger, errorHandler, createLogger } from "@civicpulse/shared-middleware";
+import { requestLogger, errorHandler, createLogger, readiness } from "@civicpulse/shared-middleware";
 import { createRedisClient } from "@civicpulse/shared-redis";
 import { prisma } from "./prisma/client";
 import adminRoutes from "./routes/admin.routes";
 
 const logger = createLogger("admin-service");
+const ready = readiness(logger, () => prisma.$queryRaw`SELECT 1`, () => createRedisClient().ping());
 
 export function buildApp(): express.Application {
     const app = express();
@@ -16,31 +17,13 @@ export function buildApp(): express.Application {
         res.status(200).json({ status: "ok" });
     });
 
-    app.get("/ready", async (_req, res) => {
-        try {
-            await prisma.$queryRaw`SELECT 1`;
-            const redis = createRedisClient();
-            await redis.ping();
-            res.status(200).json({ status: "ok" });
-        } catch (error) {
-            res.status(503).json({ status: "error", detail: String(error) });
-        }
-    });
+    app.get("/ready", ready);
 
     app.get("/api/v1/admin/health", (_req, res) => {
         res.status(200).json({ status: "ok" });
     });
 
-    app.get("/api/v1/admin/ready", async (_req, res) => {
-        try {
-            await prisma.$queryRaw`SELECT 1`;
-            const redis = createRedisClient();
-            await redis.ping();
-            res.status(200).json({ status: "ok" });
-        } catch (error) {
-            res.status(503).json({ status: "error", detail: String(error) });
-        }
-    });
+    app.get("/api/v1/admin/ready", ready);
 
     app.use("/api/v1/admin", adminRoutes);
     app.use(errorHandler);

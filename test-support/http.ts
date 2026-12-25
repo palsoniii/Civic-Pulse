@@ -26,7 +26,7 @@ export async function serve(app: Application) {
                 body: body === undefined ? undefined : JSON.stringify(body),
             });
             const text = await res.text();
-            return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+            return { status: res.status, headers: res.headers, body: res.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text };
         },
     };
 }

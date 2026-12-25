@@ -1,8 +1,9 @@
 import express from "express";
-import { createLogger, errorHandler, requestLogger } from "@civicpulse/shared-middleware";
+import { createLogger, errorHandler, requestLogger, readiness } from "@civicpulse/shared-middleware";
 import { createRedisClient } from "@civicpulse/shared-redis";
 
 const logger = createLogger("media-service");
+const ready = readiness(logger, () => createRedisClient().ping());
 
 export function buildApp(): express.Application {
     const app = express();
@@ -14,15 +15,7 @@ export function buildApp(): express.Application {
         res.status(200).json({ status: "ok" });
     });
 
-    app.get("/api/v1/media/ready", async (_req, res) => {
-        try {
-            const redis = createRedisClient();
-            await redis.ping();
-            res.status(200).json({ status: "ok" });
-        } catch (error) {
-            res.status(503).json({ status: "error", detail: String(error) });
-        }
-    });
+    app.get("/api/v1/media/ready", ready);
 
     app.all("/api/v1/media/*", (_req, res) => {
         res.status(501).json({
