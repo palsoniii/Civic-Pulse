@@ -99,7 +99,11 @@ services:
     volumes:
       - ./apps/media-service/src:/app/apps/media-service/src
     environment:
+      RUN_MODE: both
       PORT: 3005
+
+  media-worker:
+    scale: 0 # media-service does both here
 
   web:
     build:
