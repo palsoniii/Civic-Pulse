@@ -11,10 +11,14 @@ const MAX_ATTEMPTS = 8;
 const FIRST_RETRY_MS = 60_000;
 /** How long one instance may take. After that another one may send the message. */
 const LEASE_MS = 5 * 60_000;
+/** The address comes in an event of its own, which can arrive after the event to write about. */
+const CONTACT_WAIT_MS = 2 * 60 * 60_000;
+
+class NoContactError extends Error {}
 
 async function send({ id, userId, channel, eventType, payload }: NotificationLog): Promise<void> {
     const contact = await prisma.contact.findUnique({ where: { userId } });
-    if (!contact) throw new Error("No contact details for this user yet");
+    if (!contact) throw new NoContactError("No contact details for this user");
     const message = messageFor(eventType, JSON.parse(payload));
     if (!message) throw new Error(`No message for ${eventType}`);
 
@@ -40,7 +44,9 @@ export async function deliverNext(): Promise<boolean> {
     const [item] = await prisma.$queryRaw<NotificationLog[]>`
         UPDATE "NotificationLog" SET attempts = attempts + 1, "nextAttemptAt" = ${new Date(now.getTime() + LEASE_MS)}
         WHERE id = (
-            SELECT id FROM "NotificationLog" WHERE status = 'PENDING' AND "nextAttemptAt" <= ${now}
+            SELECT id FROM "NotificationLog" n WHERE status = 'PENDING' AND "nextAttemptAt" <= ${now}
+            AND (EXISTS (SELECT 1 FROM "Contact" c WHERE c."userId" = n."userId")
+                 OR "sentAt" < ${new Date(now.getTime() - CONTACT_WAIT_MS)})
             ORDER BY "nextAttemptAt" LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         RETURNING *`;
@@ -49,7 +55,7 @@ export async function deliverNext(): Promise<boolean> {
     try {
         await send(item);
     } catch (err) {
-        const giveUp = item.attempts >= MAX_ATTEMPTS;
+        const giveUp = item.attempts >= MAX_ATTEMPTS || err instanceof NoContactError;
         logger.error("delivery_failed", {
             notification_id: item.id, user_id: item.userId, channel: item.channel,
             attempt: item.attempts, gave_up: giveUp, err: String(err),
