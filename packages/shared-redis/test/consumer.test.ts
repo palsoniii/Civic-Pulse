@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { renderMetrics } from "@civicpulse/shared-middleware";
 import type { AppEvent } from "@civicpulse/shared-types";
 import { createRedisClient, deadLetterStream, replayDeadLetters, startConsumer, trimStream, type Worker } from "../src";
 
@@ -152,4 +153,44 @@ it("replays a dead letter only to the group that failed", async () => {
     await expect.poll(() => failing.mock.calls.length).toBe(4);
     await expect.poll(async () => ((await redis.xpending(stream, "other")) as [number])[0]).toBe(0);
     expect(fine).toHaveBeenCalledTimes(1);
+});
+
+it("measures lag, attempts and dead letters, and keeps the dead-letter total after a replay", async () => {
+    const metric = async (name: string, labels = "") =>
+        Number(new RegExp(`^${name}\\{stream="${stream}"${labels}\\} (.*)$`, "m").exec(await renderMetrics())?.[1] ?? NaN);
+    const attempts = (outcome: string) => metric("event_handler_duration_seconds_count", `,group="g",outcome="${outcome}"`);
+    let broken = true;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await redis.xgroup("CREATE", stream, "g", "0", "MKSTREAM");
+    workers.push(startConsumer({
+        stream, group: "g", consumer: "c", batchSize: 1, retryBaseMs: 50, maxAttempts: 3, blockMs: 100,
+        handler: async () => { await held; if (broken) throw new Error("always"); },
+    }));
+    expect(await metric("event_dead_letters_added")).toBe(0);
+    for (let i = 0; i < 3; i += 1) await publishEvent(stream, event());
+    await expect.poll(() => metric("event_consumer_lag", ',group="g"')).toBe(2);
+    expect(await metric("event_pending", ',group="g"')).toBe(1);
+
+    release();
+    await expect.poll(() => metric("event_dead_letters"), { timeout: 5000 }).toBe(3);
+    expect(await metric("event_dead_letters_added")).toBe(3);
+    expect(await attempts("retry")).toBe(6);
+    expect(await attempts("dead")).toBe(3);
+
+    broken = false;
+    await replayDeadLetters(stream);
+    await expect.poll(() => attempts("success")).toBe(3);
+    expect(await metric("event_dead_letters")).toBe(0);
+    expect(await metric("event_dead_letters_added")).toBe(3);
+    expect(await metric("event_consumer_lag", ',group="g"')).toBe(0);
+});
+
+it("handles events with a trace, with a broken one and with none", async () => {
+    const seen: Array<string | undefined> = [];
+    consume(async () => { seen.push("handled"); });
+    await publishEvent(stream, { ...event(), traceparent: `00-${"a".repeat(32)}-${"b".repeat(16)}-01` });
+    await publishEvent(stream, { ...event(), traceparent: "broken" });
+    await publishEvent(stream, event());
+    await expect.poll(() => seen).toHaveLength(3);
 });

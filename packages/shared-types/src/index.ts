@@ -139,6 +139,8 @@ export interface AppEvent {
   timestamp: string;      // ISO 8601
   service_origin: string;
   payload: Record<string, unknown>;
+  /** The trace that caused this event (W3C). Missing in events from older versions */
+  traceparent?: string;
 }
 
 // ─────────────────────────────────────────────

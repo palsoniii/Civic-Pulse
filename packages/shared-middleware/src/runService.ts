@@ -2,8 +2,9 @@ import http from "node:http";
 import express, { type Application } from "express";
 import type { Logger } from "winston";
 import { createLogger } from "./logger";
-
-const CHECK_TIMEOUT_MS = 2000;
+import { serveMetrics } from "./metrics";
+import { startTracing } from "./tracing";
+import { withTimeout } from "./withTimeout";
 
 type Check = () => PromiseLike<unknown>;
 
@@ -17,13 +18,6 @@ export interface ServiceConfig {
   checks: Check[];
   /** Closes databases and Redis, after everything that uses them has stopped */
   close: () => Promise<unknown>;
-}
-
-function withTimeout(check: Check): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`no answer in ${CHECK_TIMEOUT_MS} ms`)), CHECK_TIMEOUT_MS);
-    Promise.resolve(check()).then(resolve, reject).finally(() => clearTimeout(timer));
-  });
 }
 
 /** /livez: the process runs. /readyz: it can do its work, and is not shutting down. */
@@ -51,7 +45,7 @@ export function healthRoutes(logger: Logger, checks: Check[], isStopping: () => 
 
 function positiveInt(name: string, fallback: number): number {
   const value = Number(process.env[name] || fallback);
-  if (!Number.isInteger(value) || value < 0) throw new Error(`${name} must be a whole number of milliseconds`);
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${name} must be a whole number`);
   return value;
 }
 
@@ -59,7 +53,7 @@ function positiveInt(name: string, fallback: number): number {
  * Runs a service until SIGTERM or SIGINT, then stops it without dropping work.
  *
  * RUN_MODE=api serves requests, worker runs the background work, both (default) does both. A worker still
- * answers /livez and /readyz.
+ * answers /livez and /readyz. With METRICS_PORT set, metrics are served there.
  */
 export function runService({ name, port, buildApp, startWorkers, checks, close }: ServiceConfig): void {
   const logger = createLogger(name);
@@ -69,6 +63,11 @@ export function runService({ name, port, buildApp, startWorkers, checks, close }
   const drainMs = positiveInt("SHUTDOWN_DRAIN_MS", 2000);
   /** Whatever still runs after this is cut off. Keep it below the platform's own kill timeout. */
   const deadlineMs = positiveInt("SHUTDOWN_DEADLINE_MS", 15_000);
+
+  const version = process.env.APP_VERSION || "dev";
+  const flushTraces = startTracing({ "service.name": name, "service.version": version, "run_mode": mode });
+  const metricsPort = positiveInt("METRICS_PORT", 0);
+  if (metricsPort) serveMetrics(metricsPort, { service: name, run_mode: mode, version }, logger);
 
   let stopping = false;
   const app = express();
@@ -106,6 +105,7 @@ export function runService({ name, port, buildApp, startWorkers, checks, close }
       };
       await Promise.all([closeServer(), ...workers.map((worker) => worker.stop())]);
       await close();
+      await flushTraces();
       logger.info("stopped");
       process.exit(0);
     } catch (err) {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type Redis from "ioredis";
+import { SpanKind, traceHeaders, withSpan } from "@civicpulse/shared-middleware";
 import type { AppEvent } from "@civicpulse/shared-types";
 import { createRedisClient } from "./client";
 import { HOUR_MS, type Database, type RawQueries } from "./database";
@@ -30,6 +31,7 @@ export async function enqueueEvent(tx: OutboxWriter, { type, origin, key, payloa
     timestamp: (timestamp ?? new Date()).toISOString(),
     service_origin: origin,
     payload: { ...payload },
+    ...traceHeaders(), // stored with the row, so the trace goes on whichever process publishes it
   };
   await tx.outbox.create({ data: { key, eventType: type, payload: JSON.stringify(event) } });
 }
@@ -41,8 +43,8 @@ export async function enqueueEvent(tx: OutboxWriter, { type, origin, key, payloa
 export function publishOutbox<Tx extends RawQueries>(db: Database<Tx>, stream: string): Promise<number> {
   const redis = createRedisClient();
   return db.$transaction(async (tx) => {
-    const rows = await tx.$queryRawUnsafe<Array<{ id: string; payload: string }>>(
-      `SELECT o.id, o.payload FROM "Outbox" o
+    const rows = await tx.$queryRawUnsafe<Array<{ id: string; payload: string; eventType: string; createdAt: Date }>>(
+      `SELECT o.id, o.payload, o."eventType", o."createdAt" FROM "Outbox" o
        WHERE NOT o.published AND NOT EXISTS (
          SELECT 1 FROM "Outbox" earlier
          WHERE earlier.key = o.key AND NOT earlier.published AND earlier.seq < o.seq
@@ -55,6 +57,13 @@ export function publishOutbox<Tx extends RawQueries>(db: Database<Tx>, stream: s
     for (const row of rows) pipeline.xadd(stream, "*", "data", row.payload);
     const failed = (await pipeline.exec())?.find(([err]) => err);
     if (failed) throw failed[0]; // rolls back; consumers ignore the ones that did get through
+    // From saved to published, so a trace shows how long the event waited here
+    await Promise.all(rows.map((row) => withSpan(`outbox ${row.eventType}`, {
+      kind: SpanKind.PRODUCER,
+      startTime: row.createdAt,
+      traceparent: /"traceparent":"([^"]+)"/.exec(row.payload)?.[1],
+      attributes: { "messaging.system": "redis", "messaging.destination.name": stream },
+    }, async () => undefined)));
 
     await tx.$executeRawUnsafe(
       `UPDATE "Outbox" SET published = true, "publishedAt" = now() AT TIME ZONE 'utc' WHERE id = ANY($1)`,

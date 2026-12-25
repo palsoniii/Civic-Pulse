@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const sendMail = vi.hoisted(() => vi.fn());
+const sendMail = vi.hoisted(() => {
+    process.env.LOG_LEVEL = "info"; // the SMS line is no error
+    return vi.fn();
+});
 vi.mock("nodemailer", () => ({
     default: {
         createTestAccount: async () => ({ user: "ethereal-user", pass: "ethereal-pass" }),
@@ -38,7 +41,7 @@ it("logs a failed email without the mail credentials or the address (S-10)", asy
 it("does not log phone numbers or message text (S-10)", async () => {
     const { sendSms } = await import("../src/dispatchers/sms.dispatcher");
     await sendSms("+491701234567", "private text");
-    expect(output).toContain("SMS");
+    expect(output).toContain("sms_stub");
     expect(output).not.toContain("1701234567");
     expect(output).not.toContain("private text");
 });

@@ -1,7 +1,11 @@
 export { AppError } from "./AppError";
 export { createLogger } from "./logger";
-export { requestLogger, errorHandler } from "./httpMiddleware";
+export { requestLogger, errorHandler, takeRoute } from "./httpMiddleware";
 export { validateRequest } from "./validateRequest";
 export { signServiceToken, requireService, type ServiceName } from "./serviceAuth";
 export { getViewer, requireAdmin, type Viewer } from "./viewer";
 export { runService, healthRoutes, type ServiceConfig } from "./runService";
+export { SpanKind, type Span } from "@opentelemetry/api";
+export { withSpan, failSpan, traceHeaders, type SpanOptions } from "./tracing";
+export { onScrape, scrapeGauge, renderMetrics } from "./metrics";
+export { Histogram } from "@prometheus-io/client";

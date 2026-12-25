@@ -10,9 +10,9 @@ export function buildApp(): express.Application {
     const logger = createLogger("user-service");
 
     // ── Middleware ────────────────────────────────
+    app.use(requestLogger(logger));
     app.use(express.json());
     app.use(cookieParser());
-    app.use(requestLogger(logger));
 
     // ── Routes ────────────────────────────────────
     app.use("/api/v1/users", requireService("gateway"));

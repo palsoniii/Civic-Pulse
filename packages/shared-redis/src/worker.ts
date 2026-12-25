@@ -1,3 +1,7 @@
+import { createLogger } from "@civicpulse/shared-middleware";
+
+const logger = createLogger("shared-redis");
+
 export interface Worker {
   /** Finishes the work in progress, starts nothing new, then resolves. */
   stop(): Promise<void>;
@@ -14,7 +18,7 @@ export function startLoop(name: string, intervalMs: number, task: () => Promise<
       try {
         more = await task();
       } catch (err) {
-        console.error(`[${name}] ${err instanceof Error ? err.message : String(err)}`);
+        logger.error("worker_failed", { worker: name, err: err instanceof Error ? err.message : String(err) });
       }
       if (more || stopping) continue;
       await new Promise<void>((resolve) => {
