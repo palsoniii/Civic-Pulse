@@ -9,9 +9,10 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "lint": "turbo run lint && eslint test-support",
+    "lint": "turbo run lint && eslint test-support e2e && tsc --noEmit -p e2e",
     "test": "bash ./scripts/test.sh",
-    "test:integration": "bash ./scripts/smoke-test.sh",
+    "test:e2e": "bash ./scripts/test-e2e.sh",
+    "test:smoke": "bash ./scripts/smoke-test.sh",
     "db:seed": "turbo run db:seed"
   },
   "packageManager": "npm@11.21.3",

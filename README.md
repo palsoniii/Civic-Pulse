@@ -344,7 +344,7 @@ npm run dev --workspace=<workspace-name>
 npm run build
 npm run lint
 npm run test                # needs Docker: uses its own Postgres and Redis
-npm run test:integration   # runs scripts/smoke-test.sh
+npm run test:smoke         # runs scripts/smoke-test.sh
 ```
 
 Services with Prisma schemas (`user-service`, `complaint-service`, `admin-service`, `notification-service`) also expose:
