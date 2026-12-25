@@ -1,0 +1,184 @@
+{{- define "volumeClaim" -}}
+volumeClaimTemplates:
+  - metadata: { name: data }
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources: { requests: { storage: {{ . }} } }
+{{- end }}
+# One server with five databases. Each has its own user, who cannot even connect to the other four
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: postgres-init, annotations: { {{ include "wave" -5 }} } }
+data:
+  databases.sh: |
+    # Only runs when the data folder is still empty
+    set -eu
+    for db in {{ range .Values.services }}{{ with .database }}{{ . }} {{ end }}{{ end }}; do
+      psql -v ON_ERROR_STOP=1 -U postgres -v db="$db" -v password="$(cat "/passwords/$db")" <<'SQL'
+    CREATE ROLE :"db" LOGIN PASSWORD :'password';
+    CREATE DATABASE :"db" OWNER :"db";
+    REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
+    SQL
+    done
+    psql -v ON_ERROR_STOP=1 -U postgres -c 'REVOKE ALL ON DATABASE postgres FROM PUBLIC' -c 'REVOKE ALL ON DATABASE template1 FROM PUBLIC'
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { app: postgres }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: postgres, annotations: { {{ include "wave" -5 }} } }
+spec:
+  serviceName: postgres
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      {{- include "podSecurity" 70 | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ .Values.thirdParty.postgres }}
+          args: [-c, shared_buffers=128MB, -c, max_connections=120]
+          ports: [{ containerPort: 5432 }]
+          env:
+            - { name: PGDATA, value: /data/pgdata }
+            - { name: POSTGRES_PASSWORD_FILE, value: /passwords/postgres }
+          readinessProbe:
+            exec: { command: [pg_isready, -U, postgres, -h, 127.0.0.1] } # not the socket: that is up during the first setup
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: [pg_isready, -U, postgres] }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+            - { name: passwords, mountPath: /passwords }
+            - { name: tmp, mountPath: /tmp }
+            - { name: run, mountPath: /var/run/postgresql }
+      volumes:
+        - { name: init, configMap: { name: postgres-init } }
+        - { name: passwords, secret: { secretName: postgres } }
+        - { name: tmp, emptyDir: {} }
+        - { name: run, emptyDir: {} }
+  {{- include "volumeClaim" .Values.disk.postgres | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: redis, annotations: { {{ include "wave" -5 }} } }
+spec:
+  serviceName: redis
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      {{- include "podSecurity" 999 | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ .Values.thirdParty.redis }}
+          # Full means refusing new data, which the outbox survives
+          args: [redis-server, --dir, /data, --appendonly, "yes", --maxmemory, 192mb, --maxmemory-policy, noeviction]
+          ports: [{ containerPort: 6379 }]
+          readinessProbe: { exec: { command: [redis-cli, ping] }, periodSeconds: 5, timeoutSeconds: 5 }
+          livenessProbe: { exec: { command: [redis-cli, ping] }, initialDelaySeconds: 30, periodSeconds: 20, timeoutSeconds: 5 }
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 384Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts: [{ name: data, mountPath: /data }]
+  {{- include "volumeClaim" .Values.disk.redis | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: storage, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { app: storage }
+  ports: [{ port: 7070 }]
+---
+# Holds the photos
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: storage, annotations: { {{ include "wave" -5 }} } }
+spec:
+  serviceName: storage
+  selector: { matchLabels: { app: storage } }
+  template:
+    metadata: { labels: { app: storage } }
+    spec:
+      {{- include "podSecurity" 1000 | nindent 6 }}
+      containers:
+        - name: storage
+          image: {{ .Values.thirdParty.storage }}
+          ports: [{ containerPort: 7070 }]
+          env:
+            - { name: VGW_BACKEND, value: posix }
+            - { name: VGW_BACKEND_ARG, value: /data }
+            - { name: VGW_HEALTH, value: /health }
+            - { name: VGW_QUIET, value: "true" }
+            - { name: ROOT_ACCESS_KEY, valueFrom: { secretKeyRef: { name: media-service, key: S3_ACCESS_KEY } } }
+            - { name: ROOT_SECRET_KEY, valueFrom: { secretKeyRef: { name: media-service, key: S3_SECRET_KEY } } }
+          readinessProbe: { httpGet: { path: /health, port: 7070 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /health, port: 7070 }, periodSeconds: 20, timeoutSeconds: 5 }
+          resources:
+            requests: { cpu: 25m, memory: 48Mi }
+            limits: { memory: 256Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes: [{ name: tmp, emptyDir: {} }]
+  {{- include "volumeClaim" .Values.disk.storage | nindent 2 }}
+{{- if .Values.mail.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mail, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { app: mail }
+  ports: [{ name: smtp, port: 1025 }, { name: http, port: 8025 }]
+---
+# Catches every email instead of sending it. Kept in memory
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mail, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { matchLabels: { app: mail } }
+  template:
+    metadata: { labels: { app: mail } }
+    spec:
+      {{- include "podSecurity" 1000 | nindent 6 }}
+      containers:
+        - name: mail
+          image: {{ .Values.thirdParty.mail }}
+          ports: [{ containerPort: 1025 }, { containerPort: 8025 }]
+          env:
+            - { name: MP_SMTP_AUTH_ACCEPT_ANY, value: "1" }
+            - { name: MP_SMTP_AUTH_ALLOW_INSECURE, value: "1" }
+            - { name: MP_MAX_MESSAGES, value: "5000" }
+            - { name: MP_DISABLE_VERSION_CHECK, value: "1" }
+          readinessProbe: { httpGet: { path: /readyz, port: 8025 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+{{- end }}

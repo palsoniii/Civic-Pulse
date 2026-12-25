@@ -1,0 +1,3 @@
+# The k3d cluster of scripts/k8s/up.sh
+webUrl: http://civicpulse.localhost:8088
+photosUrl: http://photos.localhost:8088

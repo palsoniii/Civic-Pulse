@@ -41,3 +41,6 @@ tmp/
 temp/
 .cache/
 uploads/
+# tools and local cluster files, see scripts/k8s
+.tools/
+.k8s/

@@ -1,0 +1,7 @@
+# Argo CD may change this one namespace, and nothing else
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: { name: civicpulse, namespace: argocd }
+spec:
+  sourceRepos: ["*"]
+  destinations: [{ server: https://kubernetes.default.svc, namespace: civicpulse }]

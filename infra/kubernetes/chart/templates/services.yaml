@@ -1,0 +1,136 @@
+{{- range $i, $name := .Values.order }}
+{{- $wave := mul $i 3 }}
+{{- $image := required (printf "images.yaml has no image for %s" $name) (index ($.Values.images | default dict) $name) }}
+{{- $s := index $.Values.services $name | default (dict "port" 5173) }}
+{{- range $suffix := list "" "-preview" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}{{ $suffix }}
+  annotations: { {{ include "wave" -4 }} }
+spec:
+  selector: { app: {{ $name }} }
+  ports: [{ name: http, port: {{ $s.port }}, targetPort: http }]
+{{- end }}
+{{- if $s.database }}
+---
+{{- $pod := include "migrationPod" (dict "name" $name "image" $image) }}
+{{ include "onceJob" (dict "name" (printf "%s-migrate" $name) "wave" $wave "pod" $pod) }}
+{{- end }}
+{{- if eq $name "media-service" }}
+---
+{{- $pod := include "bucketPod" (dict "root" $ "image" $image) }}
+{{ include "onceJob" (dict "name" "storage-setup" "wave" $wave "pod" $pod) }}
+{{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ $name }}
+  annotations: { {{ include "wave" (add $wave 1) }} }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # A version that never gets ready is given up, and the old one stays
+  progressDeadlineSeconds: 180
+  progressDeadlineAbort: true
+  # Going back to a version that was live before needs no new tests
+  rollbackWindow: { revisions: 2 }
+  analysis: { successfulRunHistoryLimit: 2, unsuccessfulRunHistoryLimit: 3 }
+  selector: { matchLabels: { app: {{ $name }} } }
+  template:
+    metadata:
+      labels: { app: {{ $name }} }
+    spec:
+      {{- if eq $name "web" }}
+      {{- include "webPod" $ | nindent 6 }}
+      {{- else }}
+      {{- include "servicePod" (dict "root" $ "name" $name "mode" "api") | nindent 6 }}
+      {{- end }}
+  {{- include "blueGreen" (dict "root" $ "name" $name) | nindent 2 }}
+{{- with $s.worker }}
+---
+# Only after the API of the same version went live. A failed release stops before this wave
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ . }}
+  annotations: { {{ include "wave" (add $wave 2) }} }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 180
+  selector: { matchLabels: { app: {{ . }} } }
+  template:
+    metadata:
+      labels: { app: {{ . }} }
+    spec:
+      {{- include "servicePod" (dict "root" $ "name" $name "mode" "worker") | nindent 6 }}
+{{- end }}
+{{- end }}
+
+{{- define "migrationPod" -}}
+{{ include "podSecurity" 1000 }}
+containers:
+  - name: migrate
+    image: {{ .image }}
+    command: [prisma, migrate, deploy]
+    env:
+      {{- include "secretEnv" (dict "secret" .name "keys" (list "DATABASE_URL")) | nindent 6 }}
+    resources:
+      requests: { cpu: 25m, memory: 128Mi }
+      limits: { cpu: "1", memory: 512Mi }
+    {{- include "containerSecurity" . | nindent 4 }}
+    volumeMounts: [{ name: tmp, mountPath: /tmp }]
+volumes: [{ name: tmp, emptyDir: {} }]
+{{- end }}
+
+{{- define "bucketPod" -}}
+{{ include "podSecurity" 1000 }}
+containers:
+  - name: storage-setup
+    image: {{ .image }}
+    command: [node, dist/scripts/prepare-bucket.js]
+    env:
+      - { name: ALLOWED_ORIGINS, value: {{ .root.Values.webUrl | quote }} }
+      {{- include "serviceEnv" (dict "root" .root "name" "media-service" "mode" "api") | nindent 6 }}
+    resources:
+      requests: { cpu: 25m, memory: 64Mi }
+      limits: { cpu: "1", memory: 256Mi }
+    {{- include "containerSecurity" . | nindent 4 }}
+    volumeMounts: [{ name: tmp, mountPath: /tmp }]
+volumes: [{ name: tmp, emptyDir: {} }]
+{{- end }}
+
+{{- define "webPod" -}}
+{{ include "podSecurity" 101 }}
+terminationGracePeriodSeconds: 30
+containers:
+  - name: web
+    image: {{ index .Values.images "web" }}
+    ports: [{ name: http, containerPort: 5173 }]
+    env:
+      # The full name: nginx asks the DNS server itself and does not try the cluster's search domains
+      - { name: GATEWAY_URL, value: "http://gateway.{{ .Release.Namespace }}.svc.cluster.local:3000" }
+      - { name: S3_PUBLIC_URL, value: {{ .Values.photosUrl | quote }} }
+    lifecycle:
+      preStop: { sleep: { seconds: 5 } } # until Traefik has noticed
+    readinessProbe:
+      httpGet: { path: /livez, port: http }
+      periodSeconds: 2
+    livenessProbe:
+      httpGet: { path: /livez, port: http }
+      periodSeconds: 10
+      timeoutSeconds: 5
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { cpu: 500m, memory: 64Mi }
+    {{- include "containerSecurity" . | nindent 4 }}
+    volumeMounts:
+      - { name: tmp, mountPath: /tmp }
+      - { name: conf, mountPath: /etc/nginx/conf.d } # written at the start, from the template
+volumes:
+  - { name: tmp, emptyDir: {} }
+  - { name: conf, emptyDir: {} }
+{{- end }}

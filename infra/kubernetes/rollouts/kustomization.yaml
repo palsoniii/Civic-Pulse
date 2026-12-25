@@ -1,0 +1,21 @@
+# Argo Rollouts switches an API to its new version, and back when the checks fail.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argo-rollouts
+resources:
+  - https://raw.githubusercontent.com/argoproj/argo-rollouts/4087e5cf7861c002e65dbb9052658a0f9fde46a7/manifests/install.yaml # v1.11.0
+images:
+  - name: quay.io/argoproj/argo-rollouts
+    digest: sha256:33929dffd2f74bb328e16b0575c821a5afcee0c032465145b6ffd2ba491212fb
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: argo-rollouts }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: argo-rollouts
+                env: [{ name: GOMEMLIMIT, value: 100MiB }]
+                resources: { requests: { cpu: 20m, memory: 48Mi }, limits: { cpu: 500m, memory: 128Mi } }
