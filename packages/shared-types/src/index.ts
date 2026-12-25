@@ -114,6 +114,21 @@ export const LoginSchema = z.object({
 });
 export type Login = z.infer<typeof LoginSchema>;
 
+export const IdParamsSchema = z.object({ id: z.string().uuid() });
+
+export const PageQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const ListComplaintsQuerySchema = PageQuerySchema.extend({
+  status: ComplaintStatusZod.optional(),
+  category: ComplaintCategoryZod.optional(),
+  /** Id of the last complaint already read. Replaces `page`, and never skips rows while new ones arrive. */
+  cursor: z.string().uuid().optional(),
+});
+export type ListComplaintsQuery = z.infer<typeof ListComplaintsQuerySchema>;
+
 // ─────────────────────────────────────────────
 // Event Envelope
 // ─────────────────────────────────────────────
@@ -152,13 +167,16 @@ export interface StatusChangedPayload {
 
 export interface ComplaintAssignedPayload {
   complaint_id: string;
+  reporter_id: string;
   department_id: string;
   assigned_by: string;
 }
 
-export interface UserRegisteredPayload {
+/** Payload of user.registered and user.updated */
+export interface UserContactPayload {
   user_id: string;
   email: string;
+  phone?: string | null;
 }
 
 export interface MediaUploadedPayload {

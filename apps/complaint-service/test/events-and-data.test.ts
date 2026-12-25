@@ -30,7 +30,7 @@ describe("status changes", () => {
         expect(await prisma.outbox.count({ where: { eventType: "complaint.status_changed", payload: { contains: id } } })).toBe(1);
     });
 
-    it("answers with the history including this change (D-07)", async () => {
+    it("answers with the history including this change (D-13)", async () => {
         const { body } = await setStatus(await create(), "IN_PROGRESS");
         expect(body.history).toMatchObject([{ fromStatus: "OPEN", toStatus: "IN_PROGRESS" }]);
     });
@@ -45,14 +45,14 @@ describe("status changes", () => {
 });
 
 describe("lists", () => {
-    it("caches each limit on its own (D-08)", async () => {
+    it("caches each limit on its own (D-11)", async () => {
         await create();
         await create();
         expect((await list("?limit=1")).body.data).toHaveLength(1);
         expect((await list("?limit=2")).body.data).toHaveLength(2);
     });
 
-    it("shows a new complaint and a new status at once (D-11)", async () => {
+    it("shows a new complaint and a new status at once (D-12)", async () => {
         await list();
         const id = await create();
         const find = async () => (await list()).body.data.find((c: { id: string }) => c.id === id);
@@ -79,7 +79,7 @@ describe("lists", () => {
     });
 });
 
-describe("invalid input is a 400 (D-12)", () => {
+describe("invalid input is a 400 (D-14)", () => {
     it.each(["?status=BANANA", "?category=BANANA", "?limit=-2&page=7", "?limit=0", "?limit=101", "?page=x", "?page=1.5", "?page=999999999999", "?status=OPEN&status=CLOSED", "?cursor=x"])(
         "GET %s", async (query) => { expect((await list(query)).status).toBe(400); });
 

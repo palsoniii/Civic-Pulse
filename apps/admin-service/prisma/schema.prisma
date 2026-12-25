@@ -75,8 +75,7 @@ model Outbox {
   createdAt   DateTime  @default(now())
   publishedAt DateTime?
 
-  // Partial (only unpublished rows), which Prisma cannot express
-  @@index([key, seq], map: "Outbox_unpublished_idx")
+  // Outbox_unpublished_idx covers unpublished rows by key and seq. Prisma cannot express partial indexes
   @@index([publishedAt])
 }
 

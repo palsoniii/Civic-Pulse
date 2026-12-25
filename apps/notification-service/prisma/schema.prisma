@@ -14,12 +14,26 @@ model NotificationLog {
   eventType    String
   channel      String
   payload      String
+  // PENDING (email and SMS waiting to go out), SENT or FAILED (given up)
   status       String
   errorMessage String?
   sentAt       DateTime @default(now())
   read         Boolean  @default(false)
+  attempts     Int      @default(0)
+  // Also the lease of the instance that is sending it
+  nextAttemptAt DateTime?
 
   @@index([userId, sentAt])
+  @@index([status, nextAttemptAt])
+}
+
+// Where to reach a user. A copy of user-service data, kept up to date by user:events
+model Contact {
+  userId    String   @id
+  email     String
+  phone     String?
+  // Time of the last applied change; older events are ignored
+  updatedAt DateTime
 }
 
 model NotificationPreference {
@@ -27,4 +41,14 @@ model NotificationPreference {
   emailEnabled Boolean @default(true)
   smsEnabled   Boolean @default(false)
   pushEnabled  Boolean @default(true)
+}
+
+// Marks an event as handled, in the same transaction as its effect
+model ProcessedEvent {
+  group       String
+  eventId     String
+  processedAt DateTime @default(now())
+
+  @@id([group, eventId])
+  @@index([processedAt])
 }

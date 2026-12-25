@@ -42,13 +42,13 @@ const assign = (departmentId: string) => api.call("POST", `/api/v1/admin/complai
 const count = async (department: string) =>
     (await api.call("GET", "/api/v1/admin/departments", admin)).body.find((d: { id: string }) => d.id === department)._count.assignments;
 
-it.each(["RESOLVED", "CLOSED", "REJECTED"])("refuses to assign a %s complaint (D-13)", async (closed) => {
+it.each(["RESOLVED", "CLOSED", "REJECTED"])("refuses to assign a %s complaint (D-15)", async (closed) => {
     status = closed;
     expect((await assign(roads)).status).toBe(409);
     expect(await prisma.assignment.count({ where: { complaintId: id } })).toBe(0);
 });
 
-it("assigns once when the same request arrives in parallel, with one event (D-13)", async () => {
+it("assigns once when the same request arrives in parallel, with one event (D-15)", async () => {
     const statuses = (await Promise.all([assign(roads), assign(roads), assign(roads)])).map((r) => r.status);
     expect(statuses.sort()).toEqual([200, 409, 409]);
     expect(await prisma.outbox.count({ where: { key: id, eventType: "complaint.assigned" } })).toBe(1);
@@ -80,7 +80,7 @@ const created = () => event("complaint.created", 0, { category: "POTHOLE", prior
 const moved = (hours: number, to: string) => event("complaint.status_changed", hours, { to_status: to });
 const violations = async (hours: number) => (await getSlaViolations(hoursLater(hours).getTime())).filter((v) => v.complaintId === id);
 
-it("counts a violation once, from the first assignment, while OPEN or IN_PROGRESS (D-13)", async () => {
+it("counts a violation once, from the first assignment, while OPEN or IN_PROGRESS (D-15)", async () => {
     await applyComplaintEvent(created(), prisma);
     await prisma.assignment.createMany({
         data: [
@@ -96,7 +96,7 @@ it("counts a violation once, from the first assignment, while OPEN or IN_PROGRES
     expect(await violations(29)).toEqual([]);
 });
 
-it("ends up right when events arrive out of order (D-14)", async () => {
+it("ends up right when events arrive out of order (D-07)", async () => {
     const view = async () => (await prisma.complaintView.findUnique({ where: { id } }))?.status;
     const early = moved(1, "IN_PROGRESS");
     await expect(applyComplaintEvent(early, prisma)).rejects.toThrow("not in the view yet"); // the consumer retries it
