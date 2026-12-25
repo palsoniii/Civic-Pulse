@@ -84,9 +84,9 @@ flowchart LR
 
 | Decision | Why |
 |---|---|
-| Gateway strips raw `Authorization` header, injects trusted internal headers | Downstream services never see raw JWTs — trust boundary sits at the gateway |
+| Gateway strips client-sent identity headers and the raw `Authorization` header, then injects its own with a signed service token | Downstream services never see raw JWTs — trust boundary sits at the gateway |
 | Outbox pattern for complaint events | Guarantees event publication is consistent with the DB write, not a separate fire-and-forget call |
-| Redis-backed JWT ID revocation + hashed refresh token rotation | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
+| Redis-backed JWT ID revocation + single-use, hashed refresh tokens | Access tokens are revocable server-side; refresh tokens are never stored in plaintext |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
 ## Database Design
@@ -309,6 +309,8 @@ npm install
 docker compose up --build
 ```
 
+After pulling a new version, use `docker compose up --build -V` so old `node_modules` volumes are not reused. Your databases are kept.
+
 This starts all four Postgres instances, Redis, MinIO, Adminer, all five backend services, the gateway, and the web app. Gateway on `:3000`, web on `:5173`, Adminer on `:8080`.
 
 ## Environment Variables
@@ -317,12 +319,15 @@ Each service reads its own `.env`; see the corresponding `.env.example` in each 
 
 | Service | Required | Notes |
 |---|---|---|
-| gateway | `REDIS_URL`, `JWT_SECRET` (≥16 chars), `USER_SERVICE_URL`, `COMPLAINT_SERVICE_URL`, `ADMIN_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `MEDIA_SERVICE_URL` | `PORT` defaults `3000`, `ALLOWED_ORIGINS` defaults `http://localhost:5173` |
-| user-service | `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (≥16 chars) | `JWT_EXPIRY` defaults `15m` |
-| complaint-service | `DATABASE_URL`, `REDIS_URL` | `PORT` defaults `3002` |
-| admin-service | `DATABASE_URL`, `REDIS_URL`, `COMPLAINT_SERVICE_URL` | `PORT` defaults `3003` |
-| notification-service | `DATABASE_URL`, `REDIS_URL` | SMTP vars default to Ethereal test config |
+| gateway | `REDIS_URL`, `JWT_SECRET` (≥16 chars), `INTERNAL_AUTH_SECRET`, `USER_SERVICE_URL`, `COMPLAINT_SERVICE_URL`, `ADMIN_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `MEDIA_SERVICE_URL` | `PORT` defaults `3000`, `ALLOWED_ORIGINS` defaults `http://localhost:5173`, `TRUST_PROXY` defaults `0` |
+| user-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `JWT_SECRET` (≥16 chars) | `JWT_EXPIRY` defaults `15m` |
+| complaint-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET` | `PORT` defaults `3002` |
+| admin-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET`, `COMPLAINT_SERVICE_URL` | `PORT` defaults `3003` |
+| notification-service | `DATABASE_URL`, `REDIS_URL`, `INTERNAL_AUTH_SECRET` | SMTP vars default to Ethereal test config |
 | media-service | `REDIS_URL` | `PORT` defaults `3005` |
+
+- `INTERNAL_AUTH_SECRET` (≥32 chars) must be the same in every service that lists it. It signs the short-lived tokens services use to recognise each other.
+- `TRUST_PROXY` is the number of reverse proxies in front of the gateway. Too low and everyone behind the proxy shares one rate limit; too high and clients can fake their address.
 
 All services default `LOG_LEVEL=info` and `NODE_ENV=development` if unset.
 
@@ -338,7 +343,7 @@ npm run dev --workspace=<workspace-name>
 # Build / lint / test
 npm run build
 npm run lint
-npm run test
+npm run test                # needs Docker: uses its own Postgres and Redis
 npm run test:integration   # runs scripts/smoke-test.sh
 ```
 
@@ -369,7 +374,7 @@ Full per-service route lists (individual endpoints for complaint status updates,
 
 Being direct about this rather than leaving it implicit:
 
-- **No automated test suite yet** — service `test` scripts are placeholders; `shared-types` runs lint as its test. Integration coverage exists only via `scripts/smoke-test.sh`, and CI only runs unit tests for `user-service`, `complaint-service`, and `shared-types`.
+- **Tests cover security so far** — `npm test` runs real unit and integration tests for authentication, authorization and rate limits. Events, assignments and SLA rules are only covered by `scripts/smoke-test.sh`.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
 - **`media-service` is scaffolded, not implemented** — health/readiness endpoints work, upload routes return `501`, and the `media:events` stream has a consumer (complaint-service) but no producer yet.
 - **SMS notifications are a stub** — `notification-service` logs the outgoing message to the console instead of calling a real provider (Twilio env vars are present but unused).
