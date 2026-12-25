@@ -1,0 +1,87 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+const user = { id: "u1", email: "a@b.co", role: "CITIZEN" as const };
+let refreshes = 0;
+let refreshStatus = 200;
+let validToken = "new";
+const server = http.createServer((req, res) => {
+  const reply = (status: number, body: unknown) =>
+    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  if (req.url!.endsWith("/users/refresh")) {
+    refreshes += 1;
+    setTimeout(() => reply(refreshStatus, refreshStatus === 200 ? { accessToken: "new", user } : { code: "X" }), 20);
+    return;
+  }
+  reply(req.headers.authorization === `Bearer ${validToken}` ? 200 : 401, {});
+});
+
+const storage = new Map<string, string>();
+const location = { href: "" };
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+  vi.stubEnv("VITE_API_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => storage.set(k, v),
+    removeItem: (k: string) => storage.delete(k),
+  });
+  vi.stubGlobal("window", { location, localStorage });
+});
+afterAll(() => { server.close(); });
+beforeEach(() => { vi.resetModules(); storage.clear(); location.href = ""; refreshes = 0; refreshStatus = 200; validToken = "new"; });
+
+const load = async () => ({
+  store: (await import("@/stores/auth.store")).useAuthStore,
+  client: await import("@/api/client"),
+});
+
+it("never writes the access token to browser storage (S-08)", async () => {
+  const { store } = await load();
+  store.getState().setAuth(user, "secret-token");
+  expect([...storage.values()].join()).not.toContain("secret-token");
+});
+
+it("restores the session on load, once, however often it is asked", async () => {
+  storage.set("civic-auth", '{"state":{"accessToken":"left by an older version"}}');
+  const { store, client } = await load();
+  await Promise.all([client.restoreSession(), client.restoreSession()]);
+  expect(store.getState()).toMatchObject({ user, accessToken: "new", isAuthenticated: true, isRestoring: false });
+  expect(refreshes).toBe(1);
+  expect(storage.has("civic-auth")).toBe(false);
+});
+
+it("ends up signed out when there is no session to restore", async () => {
+  refreshStatus = 401;
+  const { store, client } = await load();
+  await client.restoreSession();
+  expect(store.getState()).toMatchObject({ user: null, isAuthenticated: false, isRestoring: false });
+});
+
+it("refreshes once for several expired requests, then retries them", async () => {
+  const { store, client } = await load();
+  store.getState().setAuth(user, "old");
+  const results = await Promise.all([1, 2, 3].map(() => client.default.get("/complaints")));
+  expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+  expect(refreshes).toBe(1);
+});
+
+it.each([[401, false], [503, true]])("when refresh answers %i, stays signed in: %s", async (status, staysSignedIn) => {
+  refreshStatus = status;
+  const { store, client } = await load();
+  store.getState().setAuth(user, "old");
+  await expect(client.default.get("/complaints")).rejects.toThrow();
+  expect(store.getState().isAuthenticated).toBe(staysSignedIn);
+  expect(location.href).toBe(staysSignedIn ? "" : "/login");
+});
+
+it("clears cached data when the user signs out (S-12)", async () => {
+  const { store } = await load();
+  const { queryClient } = await import("@/queryClient");
+  store.getState().setAuth(user, "new");
+  queryClient.setQueryData(["complaints", "mine"], ["private"]);
+  store.getState().clearAuth();
+  expect(queryClient.getQueryData(["complaints", "mine"])).toBeUndefined();
+});

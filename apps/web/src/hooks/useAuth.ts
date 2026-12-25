@@ -29,6 +29,9 @@ export function useAuth() {
   const logout = useCallback(async () => {
     try {
       await authApi.logout();
+    } catch {
+      // The refresh cookie may still be valid, so a page reload could sign them back in
+      toast.error('Could not reach the server. Close your browser if this is a shared computer.');
     } finally {
       clearAuth();
       navigate('/login');
