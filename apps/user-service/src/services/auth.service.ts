@@ -10,6 +10,10 @@ import type { Prisma, User } from "@prisma/client";
 
 const BCRYPT_ROUNDS = 10;
 const REFRESH_TOKEN_TTL_DAYS = 7;
+/** Two tabs may refresh at once. Within this window the loser is refused but the session survives. */
+const PARALLEL_REFRESH_MS = 10_000;
+/** Compared against when the email is unknown, so both cases take the same time. */
+const DUMMY_HASH = bcrypt.hashSync("no-such-user", BCRYPT_ROUNDS);
 
 // ─────────────────────────────────────────────
 // Types
@@ -63,12 +67,14 @@ export async function hashPassword(plain: string): Promise<string> {
     return bcrypt.hash(plain, BCRYPT_ROUNDS);
 }
 
-export async function verifyPassword(plain: string, hash: string): Promise<boolean> {
-    return bcrypt.compare(plain, hash);
+export async function verifyPassword(plain: string, hash: string | undefined): Promise<boolean> {
+    const matches = await bcrypt.compare(plain, hash ?? DUMMY_HASH);
+    return matches && hash !== undefined;
 }
 
-async function hashToken(raw: string): Promise<string> {
-    return bcrypt.hash(raw, BCRYPT_ROUNDS);
+/** A fast hash is enough here: the token is 256 random bits, so it cannot be guessed. */
+function hashToken(raw: string): string {
+    return createHash("sha256").update(raw).digest("hex");
 }
 
 // ─────────────────────────────────────────────

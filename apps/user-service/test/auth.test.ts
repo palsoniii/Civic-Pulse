@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { signServiceToken } from "@civicpulse/shared-middleware";
@@ -74,5 +74,32 @@ describe("refresh tokens (S-03, S-04)", () => {
         const cookie = await login();
         expect((await post("logout", undefined, { cookie, "x-token-jti": randomUUID() })).status).toBe(200);
         expect((await refresh(cookie)).status).toBe(401);
+    });
+});
+
+describe("login", () => {
+    it("takes as long for an unknown email as for a wrong password (S-13)", async () => {
+        const median = async (address: string) => {
+            const times: number[] = [];
+            for (let i = 0; i < 7; i++) {
+                const start = performance.now();
+                expect((await post("login", { email: address, password: "wrong" })).status).toBe(401);
+                times.push(performance.now() - start);
+            }
+            return times.sort((a, b) => a - b)[3];
+        };
+        expect(await median(`${randomUUID()}@test.local`)).toBeGreaterThan((await median(email)) / 2);
+    });
+
+    it("treats an email the same in any letter case (S-14)", async () => {
+        expect((await post("register", { email: email.toUpperCase(), password })).status).toBe(409);
+        expect((await post("login", { email: email.toUpperCase(), password })).status).toBe(200);
+    });
+
+    it("still signs in an account stored in mixed case before this rule", async () => {
+        const legacy = `Old.${randomBytes(4).toString("hex")}@Test.local`;
+        await prisma.user.create({ data: { email: legacy, passwordHash: await bcrypt.hash(password, 4) } });
+        expect((await post("login", { email: legacy, password })).status).toBe(200);
+        expect((await post("register", { email: legacy, password })).status).toBe(409);
     });
 });

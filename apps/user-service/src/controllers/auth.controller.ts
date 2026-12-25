@@ -25,7 +25,9 @@ export async function register(req: Request, res: Response, next: NextFunction):
     try {
         const body = RegisterUserSchema.parse(req.body);
 
-        const existing = await prisma.user.findUnique({ where: { email: body.email } });
+        const email = body.email.toLowerCase();
+        // Also match the address as typed: older accounts may be stored in mixed case
+        const existing = await prisma.user.findFirst({ where: { email: { in: [email, body.email] } } });
         if (existing) {
             throw new AppError(409, "Email already registered", "EMAIL_CONFLICT");
         }
@@ -56,13 +58,12 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
     try {
         const body = LoginSchema.parse(req.body);
 
-        const user = await prisma.user.findUnique({ where: { email: body.email } });
-        if (!user) {
-            throw new AppError(401, "Invalid credentials", "INVALID_CREDENTIALS");
-        }
+        const user =
+            (await prisma.user.findUnique({ where: { email: body.email.toLowerCase() } })) ??
+            (await prisma.user.findUnique({ where: { email: body.email } }));
 
-        const valid = await verifyPassword(body.password, user.passwordHash);
-        if (!valid) {
+        const valid = await verifyPassword(body.password, user?.passwordHash);
+        if (!user || !valid) {
             throw new AppError(401, "Invalid credentials", "INVALID_CREDENTIALS");
         }
 
