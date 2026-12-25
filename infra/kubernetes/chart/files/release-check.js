@@ -1,3 +1,4 @@
+/* global __ENV, __ITER, __VU -- k6 sets them */
 // The checks of a release, run by k6 inside the cluster (templates/release-check.yaml).
 // MODE=preview: calls only the new version, a few times, and every answer must be right.
 // MODE=live: steady traffic to the version that users have, for SECONDS.

@@ -1,3 +1,4 @@
+/* global __ENV, __ITER, __VU -- k6 sets them */
 // Steady traffic as real visitors make it, through the public address. Run by test-releases.mjs with k6.
 // Every request that gets another answer than it should is printed and counted.
 import http from "k6/http";
