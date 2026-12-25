@@ -1,0 +1,60 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UploadStatus {
+  // The browser may upload the file, and has not said it is done
+  PENDING
+  // Uploaded; waiting for a worker
+  PROCESSING
+  READY
+  FAILED
+}
+
+// The object keys follow from the id, see storage.ts
+model Upload {
+  id              String       @id @default(uuid())
+  complaintId     String
+  ownerId         String
+  status          UploadStatus @default(PENDING)
+  // Shown to the owner
+  error           String?
+  createdAt       DateTime     @default(now())
+  // The file as the citizen sent it is gone from storage
+  originalDeleted Boolean      @default(false)
+
+  @@index([complaintId])
+  @@index([originalDeleted, createdAt])
+}
+
+// Events waiting to be published. Written in the same transaction as the change they describe.
+model Outbox {
+  id          String    @id @default(uuid())
+  // Order of writing. Events with the same key are published in this order
+  seq         BigInt    @default(autoincrement())
+  key         String
+  eventType   String
+  payload     String
+  published   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  // Outbox_unpublished_idx covers unpublished rows by key and seq. Prisma cannot express partial indexes
+  @@index([publishedAt])
+}
+
+// Marks an event as handled, in the same transaction as its effect
+model ProcessedEvent {
+  group       String
+  eventId     String
+  processedAt DateTime @default(now())
+
+  @@id([group, eventId])
+  @@index([processedAt])
+}

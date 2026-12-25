@@ -3,16 +3,28 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "tsc",
-    "dev": "node --watch -r ts-node/register/transpile-only src/server.ts",
+    "build": "npm run prisma:generate && tsc",
+    "dev": "npm run prisma:generate && node --watch -r ts-node/register/transpile-only src/server.ts",
     "start": "node dist/server.js",
-    "lint": "tsc --noEmit && eslint ."
+    "lint": "npm run prisma:generate && tsc --noEmit && eslint .",
+    "test": "../../scripts/test.sh apps/media-service",
+    "prisma:generate": "prisma generate --no-hints --schema=./prisma/schema.prisma",
+    "prisma:migrate": "prisma migrate dev --schema=./prisma/schema.prisma",
+    "db:migrate": "prisma migrate deploy --schema=./prisma/schema.prisma",
+    "publish:contacts": "node dist/scripts/publish-contacts.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1197.0",
+    "@aws-sdk/s3-presigned-post": "3.1197.0",
+    "@aws-sdk/s3-request-presigner": "3.1197.0",
     "@civicpulse/shared-middleware": "*",
     "@civicpulse/shared-redis": "*",
+    "@civicpulse/shared-types": "*",
+    "@prisma/client": "5.22.0",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "prisma": "5.22.0",
+    "sharp": "0.35.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
