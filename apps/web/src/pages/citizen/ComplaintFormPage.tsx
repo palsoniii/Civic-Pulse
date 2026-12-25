@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/Button';
 import type { ComplaintCategory, Priority } from '@/types';
 
 const schema = z.object({
-  category: z.enum(['POTHOLE', 'GARBAGE', 'WATER_LEAK', 'STREETLIGHT', 'OTHER']),
+  category: z.enum(['POTHOLE', 'GARBAGE', 'WATER_LEAK', 'STREETLIGHT', 'OTHER'], 'Please select a category'),
   description: z.string().min(20, 'Description must be at least 20 characters').max(1000),
   lat: z.coerce.number().min(-90).max(90),
   lng: z.coerce.number().min(-180).max(180),
@@ -106,7 +106,7 @@ export function ComplaintFormPage() {
                 options={categoryOptions}
                 placeholder="Select a category"
                 error={errors.category?.message}
-                value={field.value}
+                value={field.value ?? ''}
                 onChange={field.onChange}
               />
             )}
