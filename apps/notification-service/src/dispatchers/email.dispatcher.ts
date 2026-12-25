@@ -63,9 +63,9 @@ async function sendEmail({
         await writeEmailLog(userId, eventType, payload, "SENT");
     } catch (error) {
         logger.error("Email delivery failed", {
-            err: String(error),
+            err: String(error).replaceAll(userEmail, "[recipient]"),
             eventType,
-            userEmail,
+            user_id: userId,
         });
 
         try {
@@ -86,7 +86,6 @@ export async function getTransporter(): Promise<nodemailer.Transporter> {
 
     if (env.NODE_ENV !== "production") {
         const testAccount = await nodemailer.createTestAccount();
-        console.log("[notification-service] Ethereal test account:", testAccount.user, testAccount.pass);
 
         transporter = nodemailer.createTransport({
             host: "smtp.ethereal.email",

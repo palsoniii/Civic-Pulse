@@ -70,7 +70,8 @@ export const errorHandler: ErrorRequestHandler = (
   }
 
   // Fallthrough — unhandled error
-  console.error("Unhandled error:", err);
+  // Not the whole object: HTTP client errors carry request headers and bodies
+  console.error("Unhandled error:", err instanceof Error ? err.stack : String(err));
   res.status(500).json({
     error: "Internal server error",
     code: "INTERNAL_ERROR",
