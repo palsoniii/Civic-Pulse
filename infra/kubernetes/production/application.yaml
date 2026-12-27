@@ -1,0 +1,16 @@
+# Argo CD looks at the branch "deploy" every three minutes. Only the pipeline writes to it (scripts/delivery.mjs)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: { name: civicpulse, namespace: argocd, labels: { app: civicpulse } }
+spec:
+  project: civicpulse
+  source:
+    repoURL: https://github.com/palsoniii/Civic-Pulse.git
+    targetRevision: deploy
+    path: infra/kubernetes/chart
+    helm: { valueFiles: [images.yaml, values-production.yaml] }
+  destination: { server: https://kubernetes.default.svc, namespace: civicpulse }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    # A release that failed must not go live a second time by itself
+    retry: { limit: 0 }
