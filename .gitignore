@@ -44,3 +44,5 @@ uploads/
 # tools and local cluster files, see scripts/k8s
 .tools/
 .k8s/
+infra/kubernetes/argocd/install.yaml
+infra/kubernetes/rollouts/install.yaml

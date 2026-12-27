@@ -22,7 +22,7 @@ esac
 fetch() {
   local seen=".tools/$3.sha256"
   [ -e ".tools/$3" ] && [ "$(cat "$seen" 2>/dev/null)" = "$2" ] && return 1
-  curl -fsSL --retry 3 -o ".tools/$3" "$1"
+  curl -fsSL --retry 8 --retry-all-errors -o ".tools/$3" "$1"
   local sum; sum="$( (sha256sum ".tools/$3" 2>/dev/null || shasum -a 256 ".tools/$3") | cut -d' ' -f1)"
   if [ "$sum" != "$2" ]; then rm ".tools/$3"; echo "Wrong checksum: $1" >&2; exit 1; fi
   echo "$2" > "$seen"
@@ -31,4 +31,9 @@ fetch() {
 fetch "https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-$platform" "$K3D" k3d && chmod +x .tools/k3d
 fetch "https://dl.k8s.io/release/v1.37.4/bin/${platform/-//}/kubectl" "$KUBECTL" kubectl && chmod +x .tools/kubectl
 fetch "https://get.helm.sh/helm-v4.3.3-$platform.tar.gz" "$HELM" helm.tar.gz && tar -xzf .tools/helm.tar.gz -C .tools --strip-components 1 "$platform/helm"
+# What Argo CD and Argo Rollouts consist of. kubectl could fetch it by itself, but does not try twice, and GitHub
+# refuses some downloads of its own machines
+manifest() { fetch "https://raw.githubusercontent.com/argoproj/$1" "$2" "$3.yaml" || :; cp ".tools/$3.yaml" "infra/kubernetes/$3/install.yaml"; }
+manifest argo-cd/803c55c4f03d8800ec228b9c24dd302c23df2ec1/manifests/core-install.yaml 4ef58c3726ada9932de025ac6891cf473e2aefacfbf4d70b63a44f287947094f argocd # v3.6.7
+manifest argo-rollouts/4087e5cf7861c002e65dbb9052658a0f9fde46a7/manifests/install.yaml 8dd9d8fca34c6fd4640aef7653af606c6a949e2c0a13d3469eff1faa0958c3a8 rollouts # v1.11.0
 exit 0
