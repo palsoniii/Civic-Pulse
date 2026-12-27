@@ -50,7 +50,7 @@ export function LoginPage() {
               <span className="text-2xl font-bold text-white">CP</span>
             </div>
             <h1 className="text-3xl font-bold text-white">Welcome back</h1>
-            <p className="mt-2 text-primary-200">Sign in to CivicPulse</p>
+            <p className="mt-2 text-primary-100">Sign in to CivicPulse</p>
           </div>
 
           <div className="rounded-2xl bg-white p-8 shadow-2xl">

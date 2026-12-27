@@ -48,7 +48,7 @@ export function RegisterPage() {
             <span className="text-2xl font-bold text-white">CP</span>
           </div>
           <h1 className="text-3xl font-bold text-white">Create account</h1>
-          <p className="mt-2 text-primary-200">Join CivicPulse today</p>
+          <p className="mt-2 text-primary-100">Join CivicPulse today</p>
         </div>
 
         {/* Card */}
