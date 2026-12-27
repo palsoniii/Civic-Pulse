@@ -114,6 +114,9 @@ containers:
       # The full name: nginx asks the DNS server itself and does not try the cluster's search domains
       - { name: GATEWAY_URL, value: "http://gateway.{{ .Release.Namespace }}.svc.cluster.local:3000" }
       - { name: S3_PUBLIC_URL, value: {{ .Values.photosUrl | quote }} }
+      {{- if .Values.demo.enabled }}
+      - { name: DEMO, value: {{ dict "accounts" .Values.demo.accounts "resetAt" .Values.demo.resetAt | toJson | quote }} }
+      {{- end }}
     lifecycle:
       preStop: { sleep: { seconds: 5 } } # until Traefik has noticed
     readinessProbe:

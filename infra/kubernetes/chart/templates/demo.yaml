@@ -1,0 +1,54 @@
+{{- define "demoPod" -}}
+{{ include "podSecurity" 1000 }}
+containers:
+  - name: demo-reset
+    image: {{ .Values.thirdParty.postgres }}
+    command: [sh, /scripts/demo-reset.sh]
+    env:
+      - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: postgres, key: postgres } } }
+      {{- range .Values.demo.accounts }}
+      - { name: {{ upper .name }}_EMAIL, value: {{ .email }} }
+      - { name: {{ upper .name }}_PASSWORD, value: {{ .password }} }
+      {{- end }}
+    resources:
+      requests: { cpu: 25m, memory: 32Mi }
+      limits: { cpu: 500m, memory: 128Mi }
+    {{- include "containerSecurity" . | nindent 4 }}
+    volumeMounts:
+      - { name: scripts, mountPath: /scripts }
+      - { name: photos, mountPath: /photos }
+volumes:
+  - { name: scripts, configMap: { name: demo } }
+  - { name: photos, persistentVolumeClaim: { claimName: data-storage-0 } }
+{{- end }}
+{{- if .Values.demo.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: demo, annotations: { {{ include "wave" -5 }} } }
+data:
+  demo-reset.sh: |
+    {{- .Files.Get "files/demo-reset.sh" | nindent 4 }}
+---
+# Once at the start, when all tables exist. Again when the settings of the demo change
+{{ include "onceJob" (dict "name" "demo-reset" "wave" (mul (len .Values.order) 3) "pod" (printf "%s\n# %s" (include "demoPod" .) (.Files.Get "files/demo-reset.sh" | sha256sum))) }}
+---
+# Then every night
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: demo-reset, annotations: { {{ include "wave" (mul (len .Values.order) 3) }} } }
+spec:
+  schedule: {{ .Values.demo.resetSchedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        metadata: { labels: { app: demo-reset } }
+        spec:
+          restartPolicy: Never
+          {{- include "demoPod" . | nindent 10 }}
+{{- end }}
