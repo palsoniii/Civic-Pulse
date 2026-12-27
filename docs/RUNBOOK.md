@@ -1,12 +1,12 @@
 # Runbook
 
-What to do, in plain words. So far for the local cluster. Restoring a backup and rebuilding the real server follow with that server.
+What to do, in plain words.
 
-All commands below are for this shell, which knows the tools and the cluster of this checkout:
+The commands with `kubectl` are for a shell that knows the tools and one of the two clusters.
 
-```bash
-bash --rcfile scripts/k8s/env.sh
-```
+The local one: `bash --rcfile scripts/k8s/env.sh`
+
+The real one: leave `scripts/production/connect.sh` running in one terminal, and in another `bash --rcfile scripts/production/env.sh`
 
 ## Release on the real server
 
@@ -26,6 +26,44 @@ git push origin deploy && git switch main
 Nothing is built. The pipeline leaves this version out until the code of the service changes, so fix or revert it on `main` as well. Was the version fine after all? Revert the revert in the same way.
 
 To stop the pipeline from releasing anything for a while, turn off the workflow: `gh workflow disable CI`, later `gh workflow enable CI`.
+
+## Set up the real server
+
+You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.17, the [Oracle command line](https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/cliinstall.htm), an SSH key, and a domain or two free subdomains. Everything below stays within what Oracle gives for free. No password or key goes into Git or a chat.
+
+1. **Oracle.** Create the account, then `oci setup config`: this writes `~/.oci/config`, which Terraform uses.
+2. **Values.** `cp infra/server/terraform.tfvars.example infra/server/terraform.tfvars` and fill it in. Git ignores it.
+3. **Server.** `scripts/production/create-server.sh` shows the plan and asks. "Out of host capacity" is normal: it tries again every ten minutes. Another `availability_domain` may be quicker.
+4. **Names.** Point both names to the address from `terraform -chdir=infra/server output public_ip`. Put them into `infra/kubernetes/chart/values-production.yaml`. Do this before step 6: HTTPS works only once the names do.
+5. **Tools.** After about five minutes, `scripts/production/connect.sh` in one terminal and `scripts/production/install.sh` in another.
+6. **Secrets.** `scripts/production/secrets.sh` writes a form, `.secrets/production.env`. Fill it in, start it again. Install the ntfy app and subscribe to the name in `ALERTS_URL`.
+7. **Release.** Merge the changed `values-production.yaml`, `cert.pem` and the files in `infra/kubernetes/chart/sealed/` through a pull request. Make the images public (see above). When the branch `deploy` has them, `scripts/production/install.sh start`.
+8. **Check from outside.** `gh variable set SITE_URL --body https://your.name`, and `gh secret set ALERTS_URL`, which asks for the value. Then `gh workflow run uptime.yml`.
+9. **Keep offline**, in your password manager: `.secrets/production.env` and `.secrets/sealed-secrets-key.yaml`. With these two and the repository you can rebuild everything. Without them the backups are unreadable.
+
+To test the alerts: `kubectl -n civicpulse exec deploy/alertmanager -- amtool --alertmanager.url http://127.0.0.1:9093 alert add Test severity=critical --annotation summary=Test`
+
+## Restore a backup
+
+```bash
+scripts/production/restore.sh list              # which ones there are
+scripts/production/restore.sh check             # try the newest one, changes nothing
+scripts/production/restore.sh replace           # REPLACES all databases and photos with it
+scripts/production/restore.sh replace 1a2b3c4d  # or with that one
+```
+
+It asks before it replaces. Sign in again afterwards.
+
+## Rebuild the server from nothing
+
+The server is gone, or you no longer trust it. You need the two files from step 9 above in `.secrets/`.
+
+1. `terraform -chdir=infra/server taint oci_core_instance.main` if it still exists, then `scripts/production/create-server.sh`. Address and backups stay.
+2. Delete `.secrets/known_hosts`, then `scripts/production/connect.sh`.
+3. `scripts/production/install.sh start`. It puts the old key back first, so the secrets in Git still work.
+4. When the site answers: `scripts/production/restore.sh replace`. In demo mode you can skip this.
+
+Did somebody get into the server? Then its secrets are known. Do not put the old key back: delete `.secrets/sealed-secrets-key.yaml`, `infra/kubernetes/sealed-secrets/cert.pem` and the files in `infra/kubernetes/chart/sealed/`, make new storage keys in the Oracle console, and follow "Set up the real server" from step 5.
 
 ## Release on the local cluster
 
@@ -110,6 +148,19 @@ kubectl -n civicpulse port-forward service/jaeger 16686
 | `ServiceDown` | No copy of an API or worker answers | `kubectl -n civicpulse describe pod -l app=<name>`: out of memory? cannot start? |
 | `OutboxNotDraining` | Events wait. Nothing is lost | Is the worker of that service running? Is Redis full? |
 | `NewDeadLetter` | An event failed for good | [ADR 3](adr/0003-event-retries.md): look at it, fix the cause, replay it |
+
+On the real server these also reach your phone, and there are more:
+
+| Alert | Means | Do |
+|---|---|---|
+| `CivicPulse is down` | GitHub cannot reach the site | `scripts/production/connect.sh` works? Then `kubectl get pods -A`. If not, look at the server in the Oracle console, reboot it there |
+| `ReleaseRolledBack` | The new version was bad, users are on the old one | "A release failed", then "Roll back on the real server" |
+| `ReleaseStuck` | For 30 minutes the cluster has not been what Git says | "A release failed" |
+| `DiskAlmostFull` | Less than 25% is free | `kubectl -n civicpulse exec postgres-0 -- du -sh /var/lib/postgresql/data`, and `/data` in `storage-0` |
+| `NightlyJobFailed` | No backup, or no reset of the demo, for over a day | `kubectl -n civicpulse get jobs`, then `logs job/<name> --all-containers`. "More than 15 GB": keep fewer in `files/backup.sh` |
+| `RestoreCheckFailed` | The weekly try of the backup did not work | `scripts/production/restore.sh check` says why. Until it works, you have no backup |
+| `CertificateExpires` | HTTPS stops in under 14 days | Do both names still point to the server? `kubectl -n kube-system logs deploy/traefik` |
+| `MonitoringBroken` | One source of numbers is gone, so an alert above may be missing | `kubectl get pods -A`: is one not running? |
 
 ## Argo CD hangs in an old release
 
