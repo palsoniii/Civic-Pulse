@@ -3,7 +3,7 @@
 # GitHub workflows. Needs Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-scripts/k8s/tools.sh
+scripts/k8s/tools.sh; mkdir -p .k8s
 RAW=https://raw.githubusercontent.com
 KUBERNETES=$RAW/yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936/v1.37.4-standalone-strict
 # Argo's own kinds
