@@ -92,7 +92,9 @@ jobs:
       - if: failure()
         run: |
           export KUBECONFIG=.k8s/kubeconfig
-          .tools/kubectl -n argocd get application civicpulse -o jsonpath='{.status.operationState}'
+          .tools/kubectl -n argocd get application civicpulse -o jsonpath='{.status.operationState}{.status.conditions}'
+          .tools/kubectl -n argocd get pods,events
+          .tools/kubectl -n argocd logs deploy/argocd-repo-server --tail 40
           .tools/kubectl -n civicpulse get pods,rollouts,analysisruns,jobs
           .tools/kubectl -n civicpulse get events --sort-by=.lastTimestamp | tail -60
           cat .k8s/results/*.log || echo "no failed requests written"

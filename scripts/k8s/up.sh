@@ -38,7 +38,7 @@ for ns in argocd argo-rollouts; do kubectl create namespace $ns --dry-run=client
 kubectl apply --server-side --force-conflicts -k infra/kubernetes/rollouts > /dev/null
 kubectl apply --server-side --force-conflicts -k infra/kubernetes/local > /dev/null
 scripts/k8s/secrets.sh
-kubectl -n argocd rollout status deploy/argocd-repo-server statefulset/argocd-application-controller --timeout 300s > /dev/null
+kubectl -n argocd rollout status deploy/argocd-redis deploy/argocd-repo-server statefulset/argocd-application-controller --timeout 300s > /dev/null
 commit "Start"
 kubectl apply -f infra/kubernetes/project.yaml -f infra/kubernetes/local/application.yaml > /dev/null
 echo "Waiting until everything runs"
