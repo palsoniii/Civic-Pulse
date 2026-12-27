@@ -5,10 +5,12 @@ kind: HelmChartConfig
 metadata: { name: traefik, namespace: kube-system }
 spec:
   valuesContent: |
-    service: { type: ClusterIP }
+    service: { spec: { type: ClusterIP } }
     ports:
       web: { hostPort: 80 }
       websecure: { hostPort: 443 }
+    # Among them: when each certificate ends
+    metrics: { prometheus: { service: { enabled: true } } }
     # Two cannot have the same port, so the old one stops first
     updateStrategy: { rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
     resources:

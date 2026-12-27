@@ -2,7 +2,7 @@
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
-metadata: { name: {{ .name }}, annotations: { {{ include "wave" -4 }} } }
+metadata: { name: {{ .name }}, annotations: { {{ include "wave" -4 }}{{ if .https }}, traefik.ingress.kubernetes.io/router.entrypoints: websecure, traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt{{ end }} } }
 spec:
   rules:
     - host: {{ (urlParse (required (printf "set the address of %s" .name) .url)).host | splitList ":" | first }}
@@ -12,5 +12,5 @@ spec:
             pathType: Prefix
             backend: { service: { name: {{ .name }}, port: { number: {{ .port }} } } }
 {{- end }}
-{{- include "ingress" (dict "name" "web" "url" .Values.webUrl "port" 5173) }}
-{{- include "ingress" (dict "name" "storage" "url" .Values.photosUrl "port" 7070) }}
+{{- include "ingress" (dict "name" "web" "url" .Values.webUrl "https" (hasPrefix "https:" .Values.webUrl) "port" 5173) }}
+{{- include "ingress" (dict "name" "storage" "url" .Values.photosUrl "https" (hasPrefix "https:" .Values.photosUrl) "port" 7070) }}

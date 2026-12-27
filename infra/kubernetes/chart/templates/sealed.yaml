@@ -1,0 +1,9 @@
+{{- if .Values.sealedSecrets }}
+{{- range $path, $_ := .Files.Glob "sealed/*.yaml" }}
+{{- $secret := $.Files.Get $path | fromYaml }}
+{{- $_ := set $secret.metadata "annotations" (include "wave" -7 | fromYaml) }}
+---
+# Before everything that waits for it
+{{ toYaml $secret }}
+{{- end }}
+{{- end }}
