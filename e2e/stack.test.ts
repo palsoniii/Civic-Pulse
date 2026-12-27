@@ -221,9 +221,10 @@ it("delivers everything after instances are killed without warning", async () =>
     expect(failures).toEqual([]);
 
     // The killed worker may have reserved one email, for five minutes. Nobody else sends it until then, so let them pass
-    await until(() => notifications.notificationLog.count({ where: { status: "PENDING", attempts: 0 } }), 45_000).toBe(0);
+    const mine = { userId: { in: reporters.map((r) => r.id) }, status: "PENDING" as const };
+    await until(() => notifications.notificationLog.count({ where: { ...mine, attempts: 0 } }), 45_000).toBe(0);
     await sleep(2000); // the others have finished theirs
-    const { count } = await notifications.notificationLog.updateMany({ where: { status: "PENDING" }, data: { nextAttemptAt: new Date() } });
+    const { count } = await notifications.notificationLog.updateMany({ where: mine, data: { nextAttemptAt: new Date() } });
     expect(count).toBeLessThanOrEqual(1);
     await expectNothingLostOrRepeated(created, count);
 }, 120_000);
