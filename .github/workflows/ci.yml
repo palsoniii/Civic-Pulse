@@ -91,6 +91,7 @@ jobs:
         env: { SMALL: "1" }
       - if: failure()
         run: |
+          set +e # show all of it, whatever is missing
           export KUBECONFIG=.k8s/kubeconfig
           .tools/kubectl -n argocd get application civicpulse -o jsonpath='{.status.operationState}{.status.conditions}'
           .tools/kubectl -n argocd get pods,events
