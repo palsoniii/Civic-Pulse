@@ -16,6 +16,8 @@ USER 101
 ENV GATEWAY_URL=http://gateway:3000
 # The storage address browsers use, without a path. The security policy allows no other origin for photos
 ENV S3_PUBLIC_URL=http://localhost:9000
+# In a public demo: {"accounts":[{"name","email","password"}],"resetAt":"03:00 UTC"}
+ENV DEMO=null
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY infra/docker/nginx/security-headers.conf /etc/nginx/security-headers.conf
 COPY infra/docker/nginx/default.conf.template /etc/nginx/templates/default.conf.template

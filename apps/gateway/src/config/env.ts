@@ -15,6 +15,8 @@ const EnvSchema = z.object({
     NOTIFICATION_SERVICE_URL: z.string().url(),
     MEDIA_SERVICE_URL: z.string().url(),
     ALLOWED_ORIGINS: z.string().default("http://localhost:5173"),
+    // A public demo with shared accounts, see middleware/demo.middleware.ts
+    DEMO_MODE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
     LOG_LEVEL: z.enum(["error", "warn", "info", "debug"]).default("info"),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
 });

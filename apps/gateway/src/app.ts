@@ -6,6 +6,7 @@ import { requestLogger, errorHandler, AppError } from "@civicpulse/shared-middle
 import { createLogger } from "@civicpulse/shared-middleware";
 import { env } from "./config/env";
 import { stripTrustedHeaders } from "./middleware/stripTrustedHeaders.middleware";
+import { demoRules } from "./middleware/demo.middleware";
 import usersRouter from "./routes/users.routes";
 import complaintsRouter from "./routes/complaints.routes";
 import adminRouter from "./routes/admin.routes";
@@ -45,6 +46,8 @@ export function buildApp(): express.Application {
     // ── Core middleware ───────────────────────────────────────────────────────────
     app.use(express.json());
     app.use(cookieParser());
+
+    if (env.DEMO_MODE) app.use("/api/v1", demoRules());
 
     // ── Route groups ──────────────────────────────────────────────────────────────
     const routers = {

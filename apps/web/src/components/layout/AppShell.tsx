@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { DemoBanner } from './DemoBanner';
 import { useUiStore } from '@/stores/ui.store';
 import { cn } from '@/utils/cn';
 
@@ -16,6 +17,7 @@ export function AppShell() {
           sidebarOpen ? 'ml-64' : 'ml-0'
         )}
       >
+        <DemoBanner />
         <Header />
         <main className="flex-1 overflow-y-auto p-6">
           <Outlet />
