@@ -126,11 +126,15 @@ USER node
 END
 sed -i.bak "s|^  complaint-service: .*|  complaint-service: $(publish "$bad")|" "$CHART/images.yaml"; rm "$CHART/images.yaml.bak"
 commit "A broken release"
-# Seconds until the cluster has noticed, then Prometheus, then the phone
-message() { docker exec civicpulse-phone wget -qO- 'http://127.0.0.1/alerts/json?poll=1'; }
-for _ in $(seq 180); do [[ "$(message)" == *"complaint-service failed its checks"* ]] && break; sleep 1; done
-is "a release that rolled back rings the phone" "$([[ "$(message)" == *"complaint-service failed its checks"* ]] && echo yes || echo no)" yes
-is "and users never saw it" "$(login 1; call GET complaints | json code)" ""
+# Until the cluster has noticed, then Prometheus, then the phone. Not every second: ntfy refuses after 60 questions
+rang=no
+for _ in $(seq 60); do
+  [[ "$(docker exec civicpulse-phone wget -qO- 'http://127.0.0.1/alerts/json?poll=1')" == *"complaint-service failed its checks"* ]] && { rang=yes; break; }
+  sleep 5
+done
+is "a release that rolled back rings the phone" "$rang" yes
+login 1
+is "and users never saw it" "$([ "$(call GET complaints | json data.length)" -gt 0 ] && echo yes || echo no)" yes
 revert
 scripts/k8s/wait.sh
 docker rmi "$bad" > /dev/null
