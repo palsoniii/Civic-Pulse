@@ -25,7 +25,7 @@ job() { # <cronjob>: runs it now
 
 # ── The outside world ────────────────────────────────────────────────────────────────────────────────────────────────
 docker rm -f civicpulse-offsite civicpulse-phone > /dev/null 2>&1 || true
-rm -rf .k8s/production; mkdir -p .k8s/production; umask 077
+rm -rf .k8s/production; mkdir -m 700 .k8s/production # no umask: Argo CD, another user, reads the commits made below
 offsite_secret="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 docker run -d --name civicpulse-offsite --network "$NET" --tmpfs /data -e VGW_BACKEND=posix -e VGW_BACKEND_ARG=/data \
   -e ROOT_ACCESS_KEY=offsite -e ROOT_SECRET_KEY="$offsite_secret" "$(image storage)" > /dev/null
