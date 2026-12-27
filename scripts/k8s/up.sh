@@ -43,4 +43,10 @@ commit "Start"
 kubectl apply -f infra/kubernetes/project.yaml -f infra/kubernetes/local/application.yaml > /dev/null
 echo "Waiting until everything runs"
 scripts/k8s/wait.sh
+# Traefik hears about new pods a moment later. 401: web, the gateway and Redis answer, and nobody is signed in
+for _ in $(seq 60); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' http://civicpulse.localhost:8088/api/v1/complaints)" = 401 ] && break
+  sleep 1
+done
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://civicpulse.localhost:8088/api/v1/complaints)" = 401 ] || { echo "The site does not answer" >&2; exit 1; }
 echo "Ready: http://civicpulse.localhost:8088"
