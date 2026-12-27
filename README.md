@@ -134,6 +134,7 @@ flowchart LR
 | [Photos go straight to private storage](docs/adr/0006-photo-uploads.md) and are always re-encoded | Large files stay out of the gateway, and nobody sees the GPS position a phone puts into a photo |
 | [Metrics and traces are written by hand](docs/adr/0007-observability.md) | Automatic ones would record ids, links and email addresses |
 | [Blue-green releases on Kubernetes](docs/adr/0008-kubernetes-blue-green.md), one service at a time | A bad version goes away by itself, and two CPUs are enough |
+| [Releases go through a branch of their own](docs/adr/0009-delivery-pipeline.md) | GitHub needs no access to the cluster, and `main` can be protected |
 | Per-service database | No service can bypass another's domain boundary at the data layer |
 
 ## Database Design
@@ -347,6 +348,7 @@ It also has an `Outbox` table like the ones above.
 | Infra | Docker, Docker Compose, nginx, Adminer |
 | Monitoring (optional) | Prometheus, Grafana, Jaeger, OpenTelemetry |
 | Releases | Kubernetes (k3s), Helm, Argo Rollouts, Argo CD, k6 |
+| Pipeline | GitHub Actions and Container Registry, Trivy, Cosign, Dependabot |
 | Monorepo | npm workspaces + Turborepo |
 
 ## Repository Structure
@@ -559,6 +561,24 @@ Measured on an Arm laptop, on a cluster limited to two CPUs. During all of it, m
 | During a switch | 3.0 GB | 51% |
 
 That leaves over 8 GB of the 12 GB server for its operating system and growth. Memory at rest is the higher one because it was measured last, after all releases.
+
+### From a merge to the cluster
+
+```mermaid
+flowchart LR
+    PR["Pull request"] --> T["Tests, chart checks,\nbuild, scan"]
+    T -->|merge| M["main"]
+    M --> B["Build only the changed\nservices, amd64 + arm64.\nScan, publish"]
+    M --> T2["All tests"]
+    B --> S["Sign"]
+    T2 --> S
+    S --> D["Check the signature, write\nthe digest to branch deploy"]
+    D -.->|"read every 3 minutes"| A["Argo CD\nin the cluster"]
+    A --> R["Blue-green release,\nas above"]
+    D -.->|"git revert"| D
+```
+
+GitHub has no access to the cluster: Argo CD reads the branch `deploy`, which only the pipeline writes to. Reverting a commit there brings the old image back without a build. Why: [ADR 9](docs/adr/0009-delivery-pipeline.md).
 
 How to release, go back and read an alert: [runbook](docs/RUNBOOK.md). Why it is built this way: [ADR 8](docs/adr/0008-kubernetes-blue-green.md).
 
