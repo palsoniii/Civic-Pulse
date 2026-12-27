@@ -20,7 +20,7 @@ is "the gateway cannot reach the databases" "$(connects gateway postgres 5432)" 
 is "the gateway cannot reach the photo storage" "$(connects gateway storage 7070)" no
 is "the user service cannot reach the mail server" "$(connects user-worker mail 1025)" no
 is "the gateway cannot read the numbers of others" "$(connects gateway "$(kubectl $NS get pod "$(pod user-service)" -o jsonpath='{.status.podIP}')" 9464)" no
-is "Prometheus reads the numbers of all" "$(kubectl $NS exec prometheus-0 -- wget -qO- 'http://127.0.0.1:9090/api/v1/query?query=count(count+by+(app)+(up==1))' | sed -E 's/.*,"([0-9]+)"\].*/\1/')" 11
+is "Prometheus reads the numbers of all" "$(kubectl $NS exec prometheus-0 -- wget -qO- 'http://127.0.0.1:9090/api/v1/query?query=count(count+by+(app)+(up%7Bjob=%22civicpulse%22%7D==1))' | sed -E 's/.*,"([0-9]+)"\].*/\1/')" 11
 
 reaches() { kubectl $NS exec postgres-0 -- psql -h 127.0.0.1 -U "$1" -d "$2" -Atc 'SELECT 1' 2> /dev/null || echo no; }
 DATABASES="users_db complaints_db admin_db notifications_db media_db"
