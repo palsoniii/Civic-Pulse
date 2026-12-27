@@ -46,3 +46,9 @@ uploads/
 .k8s/
 infra/kubernetes/argocd/install.yaml
 infra/kubernetes/rollouts/install.yaml
+# the real server: your own values, keys, and what Terraform knows
+.secrets/
+terraform.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/

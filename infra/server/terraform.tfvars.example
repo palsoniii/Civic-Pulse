@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars, which Git ignores
+tenancy_id      = "ocid1.tenancy.oc1..example"
+region          = "eu-frankfurt-1"
+admin_addresses = ["203.0.113.7/32"]
+budget_email    = "you@example.org"
