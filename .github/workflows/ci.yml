@@ -27,6 +27,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: scripts/test-chart.sh
+      - run: scripts/test-server.sh
       - run: node --test scripts/delivery.test.mjs
 
   # Lint, types, and every test that needs only Postgres and Redis
@@ -77,7 +78,7 @@ jobs:
   # taken back. scripts/k8s/test-releases.mjs without SMALL has all four cases and more services
   kubernetes:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -89,6 +90,8 @@ jobs:
       - run: scripts/k8s/test-security.sh
       - run: node scripts/k8s/test-releases.mjs silence good late
         env: { SMALL: "1" }
+      # Demo mode, encrypted secrets, backup and restore, alerts
+      - run: scripts/k8s/test-production.sh
       - if: failure()
         run: |
           set +e # show all of it, whatever is missing
