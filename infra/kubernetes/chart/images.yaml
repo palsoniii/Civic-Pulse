@@ -1,0 +1,3 @@
+# Which version of each service runs: repository:tag@digest. The tag is the version that metrics and traces show.
+# Changing one line here releases that one service.
+images: {}

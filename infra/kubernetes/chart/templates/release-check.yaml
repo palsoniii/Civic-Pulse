@@ -1,0 +1,96 @@
+{{- /* k6 as a job of Argo Rollouts. dict "root" $ "mode" preview|live "target" url */}}
+{{- define "k6Job" -}}
+job:
+  metadata: { labels: { app: release-check } }
+  spec:
+    backoffLimit: 0
+    activeDeadlineSeconds: 240
+    template:
+      metadata: { labels: { app: release-check } }
+      spec:
+        restartPolicy: Never
+        {{- include "podSecurity" 12345 | nindent 8 }}
+        containers:
+          - name: k6
+            image: {{ .root.Values.thirdParty.k6 }}
+            args: [run, --quiet, --no-usage-report, /scripts/release-check.js]
+            env:
+              - { name: MODE, value: {{ .mode }} }
+              - { name: SERVICE, value: "{{ "{{args.service}}" }}" }
+              - { name: SECONDS, value: {{ .root.Values.release.watchSeconds | quote }} }
+              - { name: MAX_ERROR_RATE, value: {{ .root.Values.release.maxErrorRate | quote }} }
+              {{- include "secretEnv" (dict "secret" "gateway" "keys" (list "INTERNAL_AUTH_SECRET" "JWT_SECRET")) | nindent 14 }}
+            resources:
+              requests: { cpu: 25m, memory: 64Mi }
+              limits: { cpu: 500m, memory: 256Mi }
+            {{- include "containerSecurity" . | nindent 12 }}
+            volumeMounts:
+              - { name: scripts, mountPath: /scripts }
+              - { name: tmp, mountPath: /tmp }
+        volumes:
+          - { name: scripts, configMap: { name: release-check } }
+          - { name: tmp, emptyDir: {} }
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: release-check, annotations: { {{ include "wave" -5 }} } }
+data:
+  release-check.js: |
+    {{- .Files.Get "files/release-check.js" | nindent 4 }}
+---
+# Before the switch: the new version answers through its preview service, and only we call it
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: { name: preview-test, annotations: { {{ include "wave" -5 }} } }
+spec:
+  args: [{ name: service }]
+  metrics:
+    - name: preview-test
+      provider:
+        {{- include "k6Job" (dict "root" $ "mode" "preview") | nindent 8 }}
+---
+# After the switch: steady traffic, so that there is something to measure also when nobody visits.
+# Fails by itself as well, which is the only check for web: nginx has no metrics
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: { name: live-traffic, annotations: { {{ include "wave" -5 }} } }
+spec:
+  args: [{ name: service }]
+  metrics:
+    - name: traffic
+      provider:
+        {{- include "k6Job" (dict "root" $ "mode" "live") | nindent 8 }}
+---
+{{- $of := `service="{{args.service}}",version="{{args.version}}",run_mode="api"` }}
+{{- $count := div (sub .Values.release.watchSeconds 15) 5 }}
+# After the switch: what all requests, also those of real users, look like in the new version.
+# No result and "not a number" mean that nothing was measured, and count as failure
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: { name: live-metrics, annotations: { {{ include "wave" -5 }} } }
+spec:
+  args: [{ name: service }, { name: version }]
+  metrics:
+    - name: error-rate
+      initialDelay: 15s
+      interval: 5s
+      count: {{ $count }}
+      failureLimit: 1
+      successCondition: len(result) > 0 && !isNaN(result[0]) && result[0] <= {{ .Values.release.maxErrorRate }}
+      provider:
+        prometheus:
+          address: http://prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+          query: |
+            (sum(rate(http_request_duration_seconds_count{ {{- $of }},status=~"5.."}[30s])) or vector(0))
+              / sum(rate(http_request_duration_seconds_count{ {{- $of }}}[30s]))
+    - name: p95-seconds
+      initialDelay: 15s
+      interval: 5s
+      count: {{ $count }}
+      failureLimit: 3
+      successCondition: len(result) > 0 && !isNaN(result[0]) && result[0] <= {{ .Values.release.maxP95Seconds }}
+      provider:
+        prometheus:
+          address: http://prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{ {{- $of }}}[30s])))

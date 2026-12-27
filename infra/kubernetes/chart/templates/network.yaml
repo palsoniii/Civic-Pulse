@@ -1,0 +1,48 @@
+# Nobody may connect to anything here, except as listed below
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: nobody, annotations: { {{ include "wave" -6 }} } }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+{{- /* dict "to" app "from" list of apps "port" n */}}
+{{- define "allow" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ .to }}{{ .suffix }}, annotations: { {{ include "wave" -6 }} } }
+spec:
+  podSelector: { matchLabels: { app: {{ .to }} } }
+  ingress:
+    - from:
+        {{- with .from }}
+        - podSelector: { matchExpressions: [{ key: app, operator: In, values: [{{ join ", " . }}] }] }
+        {{- end }}
+        {{- with .namespace }}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ . }} } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: {{ $.pod }} } }
+        {{- end }}
+      ports: [{ port: {{ .port }} }]
+{{- end }}
+{{- $withDatabase := list }}
+{{- $backends := list }}
+{{- $measured := list }}
+{{- range $name, $s := .Values.services }}
+{{- $backends = append $backends $name }}
+{{- $measured = append $measured $name }}
+{{- with $s.worker }}{{ $backends = append $backends . }}{{ $measured = append $measured . }}{{ end }}
+{{- if $s.database }}
+{{- $withDatabase = concat $withDatabase (list $name $s.worker (printf "%s-migrate" $name)) }}
+{{- end }}
+{{- include "allow" (dict "to" $name "from" (append $s.callers "release-check") "port" $s.port) }}
+{{- end }}
+{{- range $measured }}
+{{- include "allow" (dict "to" . "suffix" "-metrics" "from" (list "prometheus") "port" 9464) }}
+{{- end }}
+{{- include "allow" (dict "to" "web" "from" (list "release-check") "namespace" "kube-system" "pod" "traefik" "port" 5173) }}
+{{- include "allow" (dict "to" "storage" "from" (list "media-service" "media-worker" "storage-setup") "namespace" "kube-system" "pod" "traefik" "port" 7070) }}
+{{- include "allow" (dict "to" "postgres" "from" $withDatabase "port" 5432) }}
+{{- include "allow" (dict "to" "redis" "from" $backends "port" 6379) }}
+{{- include "allow" (dict "to" "mail" "from" (list "notification-worker") "port" 1025) }}
+{{- include "allow" (dict "to" "jaeger" "from" $backends "port" 4318) }}
+{{- include "allow" (dict "to" "prometheus" "from" (list "grafana") "namespace" "argo-rollouts" "pod" "argo-rollouts" "port" 9090) }}

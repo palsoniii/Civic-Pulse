@@ -1,0 +1,67 @@
+# Argo CD applies what is in Git, in order: migration, API, worker, one service after the other.
+# Only the controller, the part that reads Git, and their cache. No web page, no logins, no API.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argocd
+resources:
+  - https://raw.githubusercontent.com/argoproj/argo-cd/803c55c4f03d8800ec228b9c24dd302c23df2ec1/manifests/core-install.yaml # v3.6.7
+images:
+  - name: quay.io/argoproj/argocd
+    digest: sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
+  - name: public.ecr.aws/docker/library/redis
+    digest: sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
+patches:
+  # Makes many apps from one template. We have one app
+  - patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: argocd-applicationset-controller }
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: argocd-cm }
+      data:
+        # Everything else in the cluster is none of its business, and would cost memory
+        resource.inclusions: |
+          - apiGroups: ["", apps, batch, networking.k8s.io, rbac.authorization.k8s.io]
+            kinds: [ConfigMap, Service, ServiceAccount, PersistentVolumeClaim, Deployment, StatefulSet, ReplicaSet, Pod, Job, Ingress, NetworkPolicy, Role, RoleBinding]
+            clusters: ["*"]
+          - apiGroups: [argoproj.io]
+            kinds: [Rollout, AnalysisTemplate, AnalysisRun]
+            clusters: ["*"]
+        # It would wait for the address of a load balancer. We have none: Traefik uses the ports of the server
+        resource.customizations.health.networking.k8s.io_Ingress: |
+          return { status = "Healthy" }
+  - patch: |
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: { name: argocd-application-controller }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: argocd-application-controller
+                env: [{ name: GOMEMLIMIT, value: 400MiB }]
+                resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { cpu: "1", memory: 512Mi } }
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: argocd-repo-server }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: argocd-repo-server
+                env: [{ name: GOMEMLIMIT, value: 200MiB }]
+                resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { cpu: "1", memory: 256Mi } }
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: argocd-redis }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: redis
+                resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: 200m, memory: 64Mi } }

@@ -1,0 +1,16 @@
+# k3s brings Traefik along. This puts it on the server's own ports 80 and 443, without the load balancer of k3s in
+# between: that one replaces the visitor's address with its own, and rate limits would then hit everyone at once
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata: { name: traefik, namespace: kube-system }
+spec:
+  valuesContent: |
+    service: { type: ClusterIP }
+    ports:
+      web: { hostPort: 80 }
+      websecure: { hostPort: 443 }
+    # Two cannot have the same port, so the old one stops first
+    updateStrategy: { rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
+    resources:
+      requests: { cpu: 50m, memory: 48Mi }
+      limits: { cpu: "1", memory: 192Mi }

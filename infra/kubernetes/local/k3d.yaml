@@ -1,0 +1,21 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata: { name: civicpulse }
+servers: 1
+image: rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
+kubeAPI: { hostIP: 127.0.0.1 } # otherwise the whole network could reach it
+ports:
+  - port: 127.0.0.1:8088:80
+    nodeFilters: [server:0:direct]
+registries:
+  create: { name: civicpulse-registry, host: 127.0.0.1, hostPort: "5055", image: "docker.io/library/registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586" }
+  config: |
+    mirrors:
+      "localhost:5055":
+        endpoint: ["http://civicpulse-registry:5000"]
+options:
+  k3d: { wait: true, disableLoadbalancer: true }
+  kubeconfig: { updateDefaultKubeconfig: false, switchCurrentContext: false }
+  k3s:
+    extraArgs:
+      - { arg: "--disable=servicelb,metrics-server", nodeFilters: [server:0] }

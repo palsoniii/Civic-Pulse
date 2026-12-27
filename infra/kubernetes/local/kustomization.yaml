@@ -1,0 +1,21 @@
+# Argo CD for the k3d cluster: it reads the Git copy that scripts/k8s/up.sh puts into the node
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../argocd]
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: argocd-repo-server, namespace: argocd }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: argocd-repo-server
+                env:
+                  # The files belong to another user
+                  - { name: GIT_CONFIG_COUNT, value: "1" }
+                  - { name: GIT_CONFIG_KEY_0, value: safe.directory }
+                  - { name: GIT_CONFIG_VALUE_0, value: "*" }
+                volumeMounts: [{ name: git, mountPath: /git, readOnly: true }]
+            volumes: [{ name: git, hostPath: { path: /git } }]

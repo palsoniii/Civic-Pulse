@@ -1,0 +1,98 @@
+# The same everywhere. images.yaml says which versions run, values-local.yaml what differs on a laptop.
+
+# Where people open the site, and where their browsers load photos from
+webUrl: ""
+photosUrl: ""
+
+# One reverse proxy adds the visitor's address (Traefik), the next one adds Traefik's (nginx in the web image).
+# With the wrong number, visitors could fake their address or would all share one rate limit
+trustProxy: 2
+
+# Releases happen in this order, one at a time: two versions of everything do not fit on two CPUs.
+# A service comes after the ones it calls
+order: [user-service, notification-service, media-service, complaint-service, admin-service, gateway, web]
+
+services:
+  user-service:
+    port: 3001
+    database: users_db
+    worker: user-worker
+    secrets: [DATABASE_URL, INTERNAL_AUTH_SECRET, JWT_SECRET]
+    callers: [gateway]
+  notification-service:
+    port: 3004
+    database: notifications_db
+    worker: notification-worker
+    secrets: [DATABASE_URL, INTERNAL_AUTH_SECRET, SMTP_USER, SMTP_PASS]
+    callers: [gateway]
+    env:
+      SMTP_HOST: mail
+      SMTP_PORT: "1025"
+      FROM_EMAIL: noreply@civicpulse.local
+  media-service:
+    port: 3005
+    database: media_db
+    worker: media-worker
+    workerMemory: 512Mi # decoding a large photo
+    secrets: [DATABASE_URL, INTERNAL_AUTH_SECRET, S3_ACCESS_KEY, S3_SECRET_KEY]
+    callers: [gateway, complaint-service]
+    env:
+      COMPLAINT_SERVICE_URL: http://complaint-service:3002
+      S3_ENDPOINT: http://storage:7070
+      S3_PUBLIC_URL: "{{ .Values.photosUrl }}"
+      S3_BUCKET: civicpulse-media
+      S3_REGION: us-east-1
+  complaint-service:
+    port: 3002
+    database: complaints_db
+    worker: complaint-worker
+    secrets: [DATABASE_URL, INTERNAL_AUTH_SECRET]
+    callers: [gateway, admin-service, media-service]
+    env:
+      MEDIA_SERVICE_URL: http://media-service:3005
+  admin-service:
+    port: 3003
+    database: admin_db
+    worker: admin-worker
+    secrets: [DATABASE_URL, INTERNAL_AUTH_SECRET]
+    callers: [gateway]
+    env:
+      COMPLAINT_SERVICE_URL: http://complaint-service:3002
+  gateway:
+    port: 3000
+    secrets: [INTERNAL_AUTH_SECRET, JWT_SECRET]
+    callers: [web]
+    env:
+      TRUST_PROXY: "{{ .Values.trustProxy }}"
+      ALLOWED_ORIGINS: "{{ .Values.webUrl }}"
+      USER_SERVICE_URL: http://user-service:3001
+      COMPLAINT_SERVICE_URL: http://complaint-service:3002
+      ADMIN_SERVICE_URL: http://admin-service:3003
+      NOTIFICATION_SERVICE_URL: http://notification-service:3004
+      MEDIA_SERVICE_URL: http://media-service:3005
+
+release:
+  # The old version stays this long after the switch, so going back takes a second
+  keepOldSeconds: 300
+  # How long a new version is watched after the switch. Must be shorter than keepOldSeconds
+  watchSeconds: 100
+  maxErrorRate: 0.02
+  maxP95Seconds: 1
+
+# Catches every email and sends none
+mail:
+  enabled: true
+
+disk: { postgres: 5Gi, redis: 1Gi, storage: 10Gi, prometheus: 2Gi }
+
+traceSampleRatio: "1"
+
+thirdParty:
+  postgres: postgres:15-alpine@sha256:54e0dd8e8cddcdbb9156c2486eed5a43eccb7214d7c6828097d41ce049fb3984
+  redis: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+  storage: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+  mail: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+  k6: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+  prometheus: prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9
+  grafana: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+  jaeger: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e

@@ -12,3 +12,5 @@ docs
 # Secrets must never end up in an image
 **/.env
 **/.env.*
+.tools
+.k8s
