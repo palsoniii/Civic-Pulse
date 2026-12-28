@@ -1,7 +1,7 @@
 # Which version of each service runs: repository:tag@digest. The tag is the version that metrics and traces show.
 # Changing one line here releases that one service.
 images:
-  user-service: ghcr.io/palsoniii/civic-pulse/user-service:f2f6ebcbc0af@sha256:1245d9fb6daf2724e8c0a9c4a6fc6e0c773f3c0c12244bd1ee6bb97b4417728b
+  user-service: ghcr.io/palsoniii/civic-pulse/user-service:eb21857e3a5c@sha256:c3483968b8f6c82cfc814d76cc6b8f3abf2a4ced18d60d9b2faa6ec830c3df4e
   notification-service: ghcr.io/palsoniii/civic-pulse/notification-service:f5617d10ae8e@sha256:bbbdd257e6a5cd2a26ea712c7d2005d6e7c944f0bd24d9b67c029bba3043c4d2
   media-service: ghcr.io/palsoniii/civic-pulse/media-service:ecf9816891da@sha256:ff5da1f31ff7b0a08ccd83584ee2636bd1fd93ae0c93f3fa303734bf2e3bc0e6
   complaint-service: ghcr.io/palsoniii/civic-pulse/complaint-service:ccd7dac23ad8@sha256:4a0b921b173ae1f73edd255d9f9385751bde52a6c91c414c2cd020f236ef3e23
