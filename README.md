@@ -340,7 +340,7 @@ It also has an `Outbox` table like the ones above.
 | Layer | Technology |
 |---|---|
 | Frontend | React 19, Vite 6, TypeScript, React Router, TanStack Query, Zustand, Tailwind CSS |
-| Backend | Node.js 24, Express 4, TypeScript, Zod |
+| Backend | Node.js 24, Express 5, TypeScript, Zod |
 | Data | PostgreSQL 15, Prisma 5 |
 | Messaging / Cache | Redis 8, Redis Streams, ioredis |
 | Photos | Any S3-compatible storage (Versity Gateway locally), AWS SDK, sharp |
