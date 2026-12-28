@@ -7,7 +7,7 @@ COPY apps/web/ apps/web/
 RUN npm run build --workspace=apps/web
 
 # The official image: the one made to run as a normal user gets security fixes weeks later. So do that here
-FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime
+FROM nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7 AS runtime
 RUN sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' \
       -e 's,^http {,http {\n    client_body_temp_path /tmp/client;\n    proxy_temp_path /tmp/proxy;\n    fastcgi_temp_path /tmp/fastcgi;\n    uwsgi_temp_path /tmp/uwsgi;\n    scgi_temp_path /tmp/scgi;,' /etc/nginx/nginx.conf \
     && chown -R nginx:nginx /etc/nginx/conf.d
