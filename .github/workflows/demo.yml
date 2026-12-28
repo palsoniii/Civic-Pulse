@@ -1,0 +1,44 @@
+name: Demo
+
+# The public demo in demo/. Publishes nothing: see "The public demo" in the README
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [demo/**, apps/web/**, packages/shared-types/**, apps/complaint-service/src/services/**, package-lock.json, .github/workflows/demo.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 } # Blue is built from an older commit
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm ci
+        working-directory: demo
+      # Its rules are compared with those of the real service
+      - run: npx turbo run build --filter=@civicpulse/shared-middleware --filter=@civicpulse/web
+      - name: The normal web app contains nothing of the demo
+        run: "! grep -rlE 'civicpulse-demo|Continue as citizen|demo-storage' apps/web/dist"
+      - run: npm run build
+        working-directory: demo
+      - run: npm run lint
+        working-directory: demo
+      - run: npm test
+        working-directory: demo
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: demo
+      - run: npm run test:browser
+        working-directory: demo
