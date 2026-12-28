@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterTest, can, count, errorPercent, giveUp, isBad, press, start, STEPS, type Release } from '../console/release';
+import { afterTest, can, count, errorPercent, giveUp, isBad, press, start, status, STEPS, type Release } from '../console/release';
 
 const at = new Date('2026-01-01T12:04:10');
 const open = (release: Release) => STEPS[release.mode].map(({ step }) => step).filter((step) => can(step, release));
@@ -57,5 +57,14 @@ describe('taking a bad version back', () => {
     const release = giveUp(press('10', start('canary'), true, at), { blue: 90, green: 12, failed: 3 }, 5.04, at);
     expect(release).toMatchObject({ green: 'off', split: 0 });
     expect(release.log[0].text).toBe('Error rate of Green 25%, rolled back after 5.0 s. 3 of 102 requests failed');
+  });
+  it('explains it until there is something newer to say', () => {
+    const broken = press('10', start('canary'), true, at);
+    expect(status(broken)).toMatchObject({ text: 'Watching Green for errors…', bad: false });
+    const measured = { blue: 90, green: 12, failed: 3 };
+    expect(status({ ...broken, measured })).toEqual({ text: '3 of 12 visitors on Green got an error. Rolling back…', bad: true });
+    const after = giveUp(broken, measured, 5, at);
+    expect(status(after).text).toContain('rolled back by itself. Everyone is on Blue again');
+    expect(status({ ...after, measured: { blue: 100, green: 0, failed: 0 } }).text).toContain('Everyone uses Blue');
   });
 });

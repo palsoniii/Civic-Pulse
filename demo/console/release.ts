@@ -51,14 +51,14 @@ export type Step = 'release' | 'test' | 'switch' | '10' | '50' | '100' | 'rollba
 export const STEPS: Record<Mode, { step: Step; label: string }[]> = {
   'blue-green': [
     { step: 'release', label: 'Release Green' },
-    { step: 'test', label: 'Test Green' },
+    { step: 'test', label: 'Test it' },
     { step: 'switch', label: 'Switch everyone' },
     { step: 'rollback', label: 'Roll back' },
   ],
   canary: [
-    { step: '10', label: 'Green gets 10%' },
-    { step: '50', label: '50%' },
-    { step: '100', label: '100%' },
+    { step: '10', label: '10% to Green' },
+    { step: '50', label: '50% to Green' },
+    { step: '100', label: '100% to Green' },
     { step: 'rollback', label: 'Roll back' },
   ],
 };
@@ -74,6 +74,21 @@ export function can(step: Step, { mode, green, split, tested }: Release): boolea
   if (step === '50') return split === 10;
   if (step === '100') return split === 50;
   return step === 'rollback' && split > 0;
+}
+
+/** What is going on, in a sentence or two */
+export function status(release: Release): { text: string; bad?: boolean } {
+  const { mode, green, split, tested, measured } = release;
+  const errors = measured && isBad(measured) ? `${measured.failed} of ${measured.green} visitors on Green got an error` : undefined;
+  if (green === 'off') {
+    return errors
+      ? { text: `Green was broken: ${errors}. The page noticed and rolled back by itself. Everyone is on Blue again.`, bad: true }
+      : { text: `Everyone uses Blue. ${mode === 'canary' ? 'Give Green its first 10% of visitors.' : 'Release Green to start.'}` };
+  }
+  if (green === 'broken' && split > 0) return { text: errors ? `${errors}. Rolling back…` : 'Watching Green for errors…', bad: !!errors };
+  if (split === 100) return { text: 'Everyone uses Green. Roll back to return to Blue.' };
+  if (split > 0) return { text: `${split}% of visitors use Green. Send visitors to check it, then give it more, or roll back.` };
+  return { text: tested ? 'Green passed its test. You can switch everyone to it.' : 'Green runs next to Blue, but no visitor gets it yet. Test it first.' };
 }
 
 const clock = (at: Date) => at.toLocaleTimeString('en-GB');
@@ -104,7 +119,7 @@ export function press(step: Exclude<Step, 'test'>, release: Release, broken = fa
 
 export function afterTest(release: Release, tally: Tally, at = new Date()): Release {
   const passed = tally.green > 0 && tally.failed === 0;
-  return note({ ...release, tested: passed }, passed ? `Test passed: ${tally.green} of ${tally.green} requests answered` : 'Test failed', at);
+  return note({ ...release, tested: passed }, passed ? `Test passed: ${tally.green} of ${tally.green} requests to the dashboard answered` : 'Test failed', at);
 }
 
 /** Goes back to Blue because of what was measured. Keeps the measurement, so people can see why */

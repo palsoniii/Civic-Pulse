@@ -22,11 +22,12 @@ export async function send(total: number, split: number, onProgress: (tally: Tal
   return count(answers);
 }
 
-/** 20 visitors a second on a broken Green, and a check every second. Resolves once the check fails, or after 15 seconds */
+/** 20 visitors a second on a broken Green, and a check every second. Ends after three bad checks in a row, or after 20 seconds */
 export async function watch({ split }: Release, onProgress: (tally: Tally) => void): Promise<{ tally: Tally; seconds: number }> {
   const answers: Answer[] = [];
   const began = performance.now();
   let tally: Tally;
+  let badChecks = 0;
   do {
     const second = Array.from({ length: 20 }, async (_, i) => {
       await pause(i * 50);
@@ -35,6 +36,7 @@ export async function watch({ split }: Release, onProgress: (tally: Tally) => vo
     });
     await Promise.all(second);
     tally = count(answers);
-  } while (!isBad(tally) && performance.now() - began < 15_000);
+    badChecks = isBad(tally) ? badChecks + 1 : 0;
+  } while (badChecks < 3 && performance.now() - began < 20_000);
   return { tally, seconds: (performance.now() - began) / 1000 };
 }
