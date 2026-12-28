@@ -32,16 +32,16 @@ $empty
 SQL
 
 # number, category, priority, status, hours ago, department, place, text
-demo="CREATE TEMP TABLE demo (n int, category text, priority text, status text, hours int, department text, lat float, lng float, description text);
+demo="CREATE TEMP TABLE demo (n int, category text, priority text, status text, hours int, department text, lat float, lng float, address text, description text);
 INSERT INTO demo VALUES
-  (1, 'POTHOLE', 'HIGH', 'IN_PROGRESS', 30, 'Roads & Infrastructure', 19.076, 72.877, 'Large pothole on MG Road damages cars'),
-  (2, 'WATER_LEAK', 'CRITICAL', 'IN_PROGRESS', 6, 'Water Supply', 19.082, 72.881, 'Burst water main floods the street near Sector 4'),
-  (3, 'STREETLIGHT', 'MEDIUM', 'IN_PROGRESS', 80, 'Street Lighting', 19.071, 72.869, 'Three streetlights in a row are out on Hill Road'),
-  (4, 'GARBAGE', 'LOW', 'RESOLVED', 130, 'Waste Management', 19.065, 72.862, 'Bins overflow outside the community centre'),
-  (5, 'POTHOLE', 'MEDIUM', 'OPEN', 3, NULL, 19.079, 72.874, 'Broken paving at the bus stop on Station Road'),
-  (6, 'GARBAGE', 'MEDIUM', 'OPEN', 12, NULL, 19.068, 72.871, 'Rubbish dumped next to the park entrance'),
-  (7, 'OTHER', 'LOW', 'CLOSED', 200, 'Roads & Infrastructure', 19.073, 72.866, 'Faded road crossing in front of the school'),
-  (8, 'STREETLIGHT', 'HIGH', 'OPEN', 1, NULL, 19.084, 72.879, 'Dark underpass, all lights are off');
+  (1, 'POTHOLE', 'HIGH', 'IN_PROGRESS', 30, 'Roads & Infrastructure', 19.076, 72.877, 'MG Road, Mumbai', 'Large pothole on MG Road damages cars'),
+  (2, 'WATER_LEAK', 'CRITICAL', 'IN_PROGRESS', 6, 'Water Supply', 19.082, 72.881, 'Sector 4, Mumbai', 'Burst water main floods the street near Sector 4'),
+  (3, 'STREETLIGHT', 'MEDIUM', 'IN_PROGRESS', 80, 'Street Lighting', 19.071, 72.869, 'Hill Road, Mumbai', 'Three streetlights in a row are out on Hill Road'),
+  (4, 'GARBAGE', 'LOW', 'RESOLVED', 130, 'Waste Management', 19.065, 72.862, 'Community centre, Mumbai', 'Bins overflow outside the community centre'),
+  (5, 'POTHOLE', 'MEDIUM', 'OPEN', 3, NULL, 19.079, 72.874, 'Station Road, Mumbai', 'Broken paving at the bus stop on Station Road'),
+  (6, 'GARBAGE', 'MEDIUM', 'OPEN', 12, NULL, 19.068, 72.871, 'City park, Mumbai', 'Rubbish dumped next to the park entrance'),
+  (7, 'OTHER', 'LOW', 'CLOSED', 200, 'Roads & Infrastructure', 19.073, 72.866, 'School Lane, Mumbai', 'Faded road crossing in front of the school'),
+  (8, 'STREETLIGHT', 'HIGH', 'OPEN', 1, NULL, 19.084, 72.879, 'Station underpass, Mumbai', 'Dark underpass, all lights are off');
 CREATE TEMP VIEW steps AS SELECT demo.n, s.* FROM demo, (VALUES
   (1, 'OPEN', 'OPEN'), (2, 'OPEN', 'IN_PROGRESS'), (3, 'IN_PROGRESS', 'RESOLVED'), (4, 'RESOLVED', 'CLOSED')) s(step, before, after)
   WHERE s.step <= array_position(ARRAY['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'], demo.status);"
@@ -50,8 +50,8 @@ id="'00000000-0000-4000-8000-00000000010' || n"
 q -1 -d complaints_db <<SQL
 $empty
 $demo
-INSERT INTO "Complaint" (id, "reporterId", category, description, lat, lng, status, priority, "createdAt", "updatedAt")
-  SELECT $id, '00000000-0000-4000-8000-000000000001', category::"Category", description, lat, lng, status::"ComplaintStatus",
+INSERT INTO "Complaint" (id, "reporterId", category, description, lat, lng, address, status, priority, "createdAt", "updatedAt")
+  SELECT $id, '00000000-0000-4000-8000-000000000001', category::"Category", description, lat, lng, address, status::"ComplaintStatus",
     priority::"Priority", now() - hours * interval '1 hour', now() - hours * interval '1 hour' FROM demo;
 INSERT INTO "StatusHistory" (id, "complaintId", "fromStatus", "toStatus", "changedBy", "changedAt")
   SELECT gen_random_uuid()::text, $id, before::"ComplaintStatus", after::"ComplaintStatus",

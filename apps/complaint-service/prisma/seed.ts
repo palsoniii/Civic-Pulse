@@ -9,19 +9,19 @@ const hoursAgo = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000
 const complaints = [
     {
         id: ids.pothole, category: "POTHOLE", priority: "HIGH", createdAt: hoursAgo(30),
-        description: "Large pothole on MG Road causing vehicle damage", lat: 19.076, lng: 72.877,
+        description: "Large pothole on MG Road causing vehicle damage", lat: 19.076, lng: 72.877, address: "MG Road, Mumbai",
     },
     {
         id: ids.waterLeak, category: "WATER_LEAK", priority: "CRITICAL", createdAt: hoursAgo(6),
-        description: "Burst water main flooding residential street near Sector 4", lat: 19.082, lng: 72.881,
+        description: "Burst water main flooding residential street near Sector 4", lat: 19.082, lng: 72.881, address: "Sector 4, Mumbai",
     },
     {
         id: ids.streetlight, category: "STREETLIGHT", priority: "MEDIUM", createdAt: hoursAgo(80),
-        description: "3 consecutive streetlights non-functional on Hill Road", lat: 19.071, lng: 72.869,
+        description: "3 consecutive streetlights non-functional on Hill Road", lat: 19.071, lng: 72.869, address: "Hill Road, Mumbai",
     },
     {
         id: ids.garbage, category: "GARBAGE", priority: "LOW", createdAt: hoursAgo(130),
-        description: "Overflowing garbage bins outside community centre", lat: 19.065, lng: 72.862,
+        description: "Overflowing garbage bins outside community centre", lat: 19.065, lng: 72.862, address: "Community centre, Mumbai",
     },
 ] as const;
 

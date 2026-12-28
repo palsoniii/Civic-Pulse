@@ -73,7 +73,15 @@ export function ComplaintDetailPage() {
                   <MapPin size={12} /> Location
                 </dt>
                 <dd className="mt-1 font-medium text-gray-800">
-                  {complaint.lat.toFixed(5)}, {complaint.lng.toFixed(5)}
+                  {complaint.address ?? 'Marked on the map'}
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${complaint.lat}&mlon=${complaint.lng}#map=18/${complaint.lat}/${complaint.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 block text-primary-600 hover:underline"
+                  >
+                    Open the map
+                  </a>
                 </dd>
               </div>
               <div>

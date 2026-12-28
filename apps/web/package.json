@@ -14,6 +14,7 @@
     "@hookform/resolvers": "^7.0.29",
     "@tanstack/react-query": "^5.108.9",
     "axios": "^1.7.7",
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.441.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -24,6 +25,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.23",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "^4.3.1",

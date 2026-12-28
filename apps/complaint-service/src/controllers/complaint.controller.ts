@@ -43,7 +43,7 @@ export async function createComplaintHandler(
         }
 
         const complaint = await createComplaint(
-            { category: body.category, description: body.description, lat, lng, priority: body.priority },
+            { category: body.category, description: body.description, lat, lng, address: body.address, priority: body.priority },
             reporterId
         );
         await invalidateComplaints();

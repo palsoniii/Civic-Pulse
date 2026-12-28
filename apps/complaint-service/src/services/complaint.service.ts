@@ -18,6 +18,7 @@ export interface CreateComplaintInput {
     description: string;
     lat: number;
     lng: number;
+    address?: string;
     priority?: Priority;
 }
 
@@ -41,6 +42,7 @@ export async function createComplaint(data: CreateComplaintInput, reporterId: st
                 description: data.description,
                 lat: data.lat,
                 lng: data.lng,
+                address: data.address,
                 priority: data.priority ?? Priority.MEDIUM,
             },
         });

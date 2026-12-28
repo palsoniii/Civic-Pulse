@@ -16,6 +16,8 @@ USER 101
 ENV GATEWAY_URL=http://gateway:3000
 # The storage address browsers use, without a path. The security policy allows no other origin for photos
 ENV S3_PUBLIC_URL=http://localhost:9000
+# Address search: anything that speaks like Nominatim. The public one allows one request a second for the whole site
+ENV GEOCODER_URL=https://nominatim.openstreetmap.org
 # In a public demo: {"accounts":[{"name","email","password"}],"resetAt":"03:00 UTC"}
 ENV DEMO=null
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1

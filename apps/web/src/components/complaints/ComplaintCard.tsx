@@ -24,11 +24,11 @@ export function ComplaintCard({ complaint }: ComplaintCardProps) {
           </div>
           <p className="mt-2 line-clamp-2 text-sm text-gray-700">{complaint.description}</p>
           <div className="mt-3 flex items-center gap-4 text-xs text-gray-400">
-            <span className="flex items-center gap-1">
-              <MapPin size={12} />
-              {complaint.lat.toFixed(4)}, {complaint.lng.toFixed(4)}
+            <span className="flex min-w-0 items-center gap-1">
+              <MapPin size={12} className="shrink-0" />
+              <span className="truncate">{complaint.address ?? 'Marked on the map'}</span>
             </span>
-            <span className="flex items-center gap-1">
+            <span className="flex shrink-0 items-center gap-1">
               <Calendar size={12} />
               {formatRelativeDate(complaint.createdAt)}
             </span>

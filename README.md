@@ -194,6 +194,7 @@ erDiagram
         string description
         float lat
         float lng
+        string address "for people to read, may be empty"
         string status "OPEN | IN_PROGRESS | RESOLVED | CLOSED | REJECTED"
         string priority "LOW | MEDIUM | HIGH | CRITICAL"
         datetime createdAt
@@ -455,6 +456,7 @@ Docker Compose reads one file, `.env` in the root ([.env.example](.env.example))
 - `METRICS_PORT` and `OTEL_EXPORTER_OTLP_ENDPOINT` are set by Docker Compose. Without them a service serves no metrics and sends no traces, but every log line still has a trace id. Never publish the metrics port.
 - `S3_ENDPOINT` is the storage address for the services, `S3_PUBLIC_URL` the one for browsers. They differ in Docker, and a signed link only works with the address it was signed for. To use another S3-compatible service, set the `S3_` variables in `.env`; the bucket must be private. `storage-setup` creates it with a CORS rule for `ALLOWED_ORIGINS`, and media-service only starts after that worked.
 - The web image needs `GATEWAY_URL`, and `S3_PUBLIC_URL` to allow that one address in its Content-Security-Policy. The browser calls `/api` on the web app's own address, so one image works everywhere. `ALLOWED_ORIGINS` lists where the web app runs: storage accepts uploads from there, and the gateway accepts calls from there if the web app is on another address.
+- `GEOCODER_URL` on the web image is the address search behind the map, by default OpenStreetMap's public Nominatim. nginx passes `/geo/search` and `/geo/reverse` on, caches the answers and allows one request a second, as [its rules](https://operations.osmfoundation.org/policies/nominatim/) ask. Map images come straight from `tile.openstreetmap.org`. If either is down, people can still file a complaint.
 - `TRUST_PROXY` is the number of reverse proxies in front of the gateway. Too low and everyone behind the proxy shares one rate limit; too high and clients can fake their address.
 
 All services default `LOG_LEVEL=info` and `NODE_ENV=development` if unset.

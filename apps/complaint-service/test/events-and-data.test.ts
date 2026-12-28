@@ -44,6 +44,23 @@ describe("status changes", () => {
     });
 });
 
+describe("the address of a complaint", () => {
+    const file = (address?: string) => api.call("POST", url, as(owner), {
+        category: "GARBAGE", description: "Rubbish that is long enough", lat: 1, lng: 1, address,
+    });
+
+    it("is kept for everyone to read, and may be missing", async () => {
+        const { body: { id } } = await file("  MG Road, Mumbai ");
+        expect((await api.call("GET", `${url}/${id}`, as(admin))).body.address).toBe("MG Road, Mumbai");
+        expect((await file()).body.address).toBeNull();
+    });
+
+    it("cannot be empty or endless", async () => {
+        expect((await file(" ")).status).toBe(400);
+        expect((await file("x".repeat(301))).status).toBe(400);
+    });
+});
+
 describe("lists", () => {
     it("caches each limit on its own (D-11)", async () => {
         await create();
