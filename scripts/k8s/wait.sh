@@ -24,4 +24,6 @@ while [ "$(date +%s)" -lt $deadline ]; do
   fi
   sleep 2
 done
-echo "Not finished in time: ${revision:0:8} ${phase:-} ${health:-}"; kubectl $NS get pods; exit 1
+echo "Not finished in time: ${revision:0:8} ${phase:-} ${health:-}"; kubectl $NS get pods
+kubectl -n argocd get application civicpulse -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'; kubectl -n argocd get pods
+exit 1

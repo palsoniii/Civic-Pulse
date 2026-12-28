@@ -6,8 +6,12 @@ RUN --mount=type=cache,target=/root/.npm npm ci --workspace=apps/web --include-w
 COPY apps/web/ apps/web/
 RUN npm run build --workspace=apps/web
 
-# Runs as a normal user
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS runtime
+# The official image: the one made to run as a normal user gets security fixes weeks later. So do that here
+FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime
+RUN sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' \
+      -e 's,^http {,http {\n    client_body_temp_path /tmp/client;\n    proxy_temp_path /tmp/proxy;\n    fastcgi_temp_path /tmp/fastcgi;\n    uwsgi_temp_path /tmp/uwsgi;\n    scgi_temp_path /tmp/scgi;,' /etc/nginx/nginx.conf \
+    && chown -R nginx:nginx /etc/nginx/conf.d
+USER 101
 # Where /api goes. Both settings are read when the container starts, so one image works everywhere
 ENV GATEWAY_URL=http://gateway:3000
 # The storage address browsers use, without a path. The security policy allows no other origin for photos

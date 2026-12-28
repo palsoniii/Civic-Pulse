@@ -1,0 +1,45 @@
+name: Build and scan an image
+description: Builds one service for the machine this runs on, and fails if it has a critical vulnerability that an update would fix.
+inputs:
+  service: { description: Folder in apps/, required: true }
+  push: { description: '"true" also publishes it, by digest and without a tag', default: "false" }
+outputs:
+  digest: { description: The published digest, value: "${{ steps.push.outputs.digest }}" }
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+    - id: settings
+      shell: bash
+      env: { SERVICE: "${{ inputs.service }}" }
+      run: |
+        if [ "$SERVICE" = web ]; then file=web; else file=service; fi
+        port="$(sed -n "/^  $SERVICE:/,/port:/s/.*port: //p" infra/kubernetes/chart/values.yaml | head -1)"
+        { echo "file=infra/docker/$file.Dockerfile"; echo "args<<END"; echo "SERVICE=$SERVICE"; echo "PORT=${port:-5173}"; echo END; } >> "$GITHUB_OUTPUT"
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: ${{ steps.settings.outputs.file }}
+        build-args: ${{ steps.settings.outputs.args }}
+        load: true
+        tags: scan-me
+        provenance: false
+    # The image of Trivy and not its action: the tags of that action were taken over in March 2026
+    - shell: bash
+      run: |
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+          aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+          image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress scan-me
+    # The same layers from the build above, now with the list of contents (SBOM) and the build record
+    - id: push
+      if: inputs.push == 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: ${{ steps.settings.outputs.file }}
+        build-args: ${{ steps.settings.outputs.args }}
+        sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+        provenance: mode=max
+        outputs: type=image,name=${{ env.IMAGES }}/${{ inputs.service }},push-by-digest=true,name-canonical=true,push=true

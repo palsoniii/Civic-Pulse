@@ -136,8 +136,11 @@ it("takes a complaint from sign-up to the reporter being told it is resolved", a
     ]);
 });
 
-/** Everything that was accepted has arrived everywhere, exactly once. */
-async function expectNothingLostOrRepeated(created: Array<{ id: string; reporter: User; status: string; changes: number }>): Promise<void> {
+/**
+ * Everything that was accepted has arrived everywhere, exactly once. A worker that was killed while it sent an email
+ * may have sent it: only then may that one arrive twice, with the same Message-ID.
+ */
+async function expectNothingLostOrRepeated(created: Array<{ id: string; reporter: User; status: string; changes: number }>, mayRepeat = 0): Promise<void> {
     const reporters = new Map(created.map((c) => [c.reporter.id, c.reporter]));
     await until(async () => [
         await users.outbox.count({ where: { published: false } }),
@@ -154,11 +157,12 @@ async function expectNothingLostOrRepeated(created: Array<{ id: string; reporter
         const mine = created.filter((c) => c.reporter.id === id);
         const events = mine.length + mine.reduce((sum, c) => sum + c.changes, 0);
         await until(() => notifications.notificationLog.count({ where: { userId: id, channel: "IN_APP" } }), 45_000).toBe(events);
-        await until(async () => stack.mail.mails.filter((m) => m.to === email).length, 45_000).toBe(events + 1); // and the welcome
+        await until(async () => new Set(stack.mail.mails.filter((m) => m.to === email).map((m) => m.id)).size, 45_000).toBe(events + 1); // and the welcome
     }
     await sleep(1000); // time for a duplicate to show up
-    const ids = stack.mail.mails.map((m) => m.id);
-    expect(new Set(ids).size).toBe(ids.length);
+    const emails = new Set([...reporters.values()].map((r) => r.email));
+    const ids = stack.mail.mails.filter((m) => emails.has(m.to)).map((m) => m.id);
+    expect(ids.length - new Set(ids).size).toBeLessThanOrEqual(mayRepeat);
     expect(await redis.exists("complaints:events:dead", "user:events:dead")).toBe(0);
 }
 
@@ -215,7 +219,14 @@ it("delivers everything after instances are killed without warning", async () =>
     done = true;
     const { created, failures } = await load;
     expect(failures).toEqual([]);
-    await expectNothingLostOrRepeated(created);
+
+    // The killed worker may have reserved one email, for five minutes. Nobody else sends it until then, so let them pass
+    const mine = { userId: { in: reporters.map((r) => r.id) }, status: "PENDING" as const };
+    await until(() => notifications.notificationLog.count({ where: { ...mine, attempts: 0 } }), 45_000).toBe(0);
+    await sleep(2000); // the others have finished theirs
+    const { count } = await notifications.notificationLog.updateMany({ where: mine, data: { nextAttemptAt: new Date() } });
+    expect(count).toBeLessThanOrEqual(1);
+    await expectNothingLostOrRepeated(created, count);
 }, 120_000);
 
 it("recovers by itself when Redis restarts", async () => {

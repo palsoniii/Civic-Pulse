@@ -4,16 +4,31 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # On main a release may be under way. The next run waits, and takes everything that was merged meanwhile
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGES: ghcr.io/palsoniii/civic-pulse
 
 jobs:
+  # The chart, the workflows and the rules for what is released
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - run: scripts/test-chart.sh
+      - run: node --test scripts/delivery.test.mjs
+
   # Lint, types, and every test that needs only Postgres and Redis
   test:
     runs-on: ubuntu-latest
@@ -76,8 +91,132 @@ jobs:
         env: { SMALL: "1" }
       - if: failure()
         run: |
+          set +e # show all of it, whatever is missing
           export KUBECONFIG=.k8s/kubeconfig
-          .tools/kubectl -n argocd get application civicpulse -o jsonpath='{.status.operationState}'
+          .tools/kubectl -n argocd get application civicpulse -o jsonpath='{.status.operationState}{.status.conditions}'
+          .tools/kubectl -n argocd get pods,events
+          .tools/kubectl -n argocd logs deploy/argocd-repo-server --tail 40
           .tools/kubectl -n civicpulse get pods,rollouts,analysisruns,jobs
           .tools/kubectl -n civicpulse get events --sort-by=.lastTimestamp | tail -60
           cat .k8s/results/*.log || echo "no failed requests written"
+
+  # ── Images ────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # Which services have code that does not run yet
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, packages: read }
+    outputs:
+      services: ${{ steps.plan.outputs.services }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: v3.1.7 }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - id: plan
+        env: { PUBLISH: "${{ github.event_name == 'push' }}" }
+        run: |
+          services="$(node scripts/delivery.mjs plan)"
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "New images: $(jq -r 'map(.service) | join(", ") | if . == "" then "none" else . end' <<< "$services")" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Pull request: build and scan on both kinds of machine, publish nothing
+  image:
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.services != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.services) }}
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    name: image (${{ matrix.release.service }}, ${{ matrix.runner == 'ubuntu-latest' && 'amd64' || 'arm64' }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/image
+        with: { service: "${{ matrix.release.service }}" }
+
+  # main: the same, and publish. Without a tag and a signature nothing uses these yet
+  publish:
+    needs: plan
+    if: github.event_name == 'push' && needs.plan.outputs.services != '[]'
+    strategy:
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.services) }}
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    name: publish (${{ matrix.release.service }}, ${{ matrix.runner == 'ubuntu-latest' && 'amd64' || 'arm64' }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - id: image
+        uses: ./.github/actions/image
+        with: { service: "${{ matrix.release.service }}", push: "true" }
+      - run: mkdir digests && touch "digests/${DIGEST#sha256:}"
+        env: { DIGEST: "${{ steps.image.outputs.digest }}" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.release.service }}-${{ matrix.runner }}
+          path: digests/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # A signature says: built from main, and every test passed. The key exists only for this run (Sigstore)
+  sign:
+    needs: [plan, publish, checks, test, stack, kubernetes]
+    strategy:
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.services) }}
+    name: sign (${{ matrix.release.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { packages: write, id-token: write }
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: v3.1.7 }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "${{ matrix.release.service }}-*", path: digests, merge-multiple: true }
+      - name: One image for both kinds of machine, then sign it
+        env: { IMAGE: "${{ env.IMAGES }}/${{ matrix.release.service }}", VERSION: "${{ matrix.release.version }}" }
+        run: |
+          cd digests; digests=(*); [ ${#digests[@]} = 2 ]
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "${digests[@]/#/$IMAGE@sha256:}"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')"
+          cosign sign --yes "$IMAGE@$digest"
+
+  # Checks the signatures and writes the versions to the branch "deploy". Argo CD in the cluster reads that branch, so
+  # GitHub needs no access to the cluster, and main can be protected. Commits made with this token start no workflow
+  deploy:
+    needs: [sign, checks, test, stack, kubernetes]
+    if: github.event_name == 'push' && !failure() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write, packages: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: v3.1.7 }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify origin/deploy > /dev/null; then git worktree add -q -B deploy ../deploy origin/deploy
+          else git worktree add -q --orphan -b deploy ../deploy; fi
+          node scripts/delivery.mjs write ../deploy | tee -a "$GITHUB_STEP_SUMMARY"
+          git push origin deploy

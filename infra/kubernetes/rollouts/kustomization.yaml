@@ -3,7 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: argo-rollouts
 resources:
-  - https://raw.githubusercontent.com/argoproj/argo-rollouts/4087e5cf7861c002e65dbb9052658a0f9fde46a7/manifests/install.yaml # v1.11.0
+  - install.yaml # v1.11.0, from scripts/k8s/tools.sh
 images:
   - name: quay.io/argoproj/argo-rollouts
     digest: sha256:33929dffd2f74bb328e16b0575c821a5afcee0c032465145b6ffd2ba491212fb

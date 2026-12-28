@@ -8,7 +8,26 @@ All commands below are for this shell, which knows the tools and the cluster of 
 bash --rcfile scripts/k8s/env.sh
 ```
 
-## Release
+## Release on the real server
+
+Merge a pull request into `main`. The workflow does the rest: it builds and signs what changed and writes it to the branch `deploy`. Argo CD looks there every three minutes, then needs about 2½ minutes per service. Which services: see the summary of the workflow run, or `git fetch && git log origin/deploy`.
+
+**Once, before the first release:** GitHub makes new images private, and the cluster has no key. After the first run on `main`, open [the packages](https://github.com/palsoniii?tab=packages), and for each of the seven: Package settings → Change visibility → Public. GitHub has no command for this.
+
+## Roll back on the real server
+
+```bash
+git fetch origin && git switch deploy && git reset --hard origin/deploy
+git log --oneline -5                 # find "Release <service> <version>"
+git revert --no-edit <commit>
+git push origin deploy && git switch main
+```
+
+Nothing is built. The pipeline leaves this version out until the code of the service changes, so fix or revert it on `main` as well. Was the version fine after all? Revert the revert in the same way.
+
+To stop the pipeline from releasing anything for a while, turn off the workflow: `gh workflow disable CI`, later `gh workflow enable CI`.
+
+## Release on the local cluster
 
 A release is a commit that changes a line in `images.yaml` of the chart: `service: repository:version@digest`. Locally that file is in `.k8s/repo/infra/kubernetes/chart/`:
 
@@ -40,7 +59,7 @@ kubectl -n civicpulse logs -l app=complaint-service --tail 50
 
 Then revert the commit (below). Until then no other release gets through.
 
-## Roll back
+## Roll back on the local cluster
 
 Revert the commit. Never change the cluster by hand: Argo CD would undo it.
 

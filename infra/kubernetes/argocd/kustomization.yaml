@@ -4,11 +4,13 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: argocd
 resources:
-  - https://raw.githubusercontent.com/argoproj/argo-cd/803c55c4f03d8800ec228b9c24dd302c23df2ec1/manifests/core-install.yaml # v3.6.7
+  - install.yaml # v3.6.7, from scripts/k8s/tools.sh
 images:
   - name: quay.io/argoproj/argocd
     digest: sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
+  # The same image from Docker Hub. Amazon's registry refuses GitHub's machines at times
   - name: public.ecr.aws/docker/library/redis
+    newName: docker.io/library/redis
     digest: sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
 patches:
   # Makes many apps from one template. We have one app
