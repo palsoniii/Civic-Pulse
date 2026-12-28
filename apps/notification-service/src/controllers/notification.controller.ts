@@ -34,7 +34,7 @@ export async function getMyNotificationsHandler(
     try {
         const userId = getUserId(req);
         const data = await prisma.notificationLog.findMany({
-            where: { userId },
+            where: { userId, channel: "IN_APP" },
             orderBy: { sentAt: "desc" },
             take: 50,
         });

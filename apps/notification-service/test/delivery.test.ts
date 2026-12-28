@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AppEvent } from "@civicpulse/shared-types";
 import { processOnce } from "@civicpulse/shared-redis";
+import { as, serve } from "../../../test-support/http";
+import { buildApp } from "../src/app";
 import { prisma } from "../src/prisma/client";
 import { deliverNext } from "../src/services/delivery.service";
 import { handleComplaintEvent, handleUserEvent } from "../src/services/event.service";
@@ -124,4 +126,15 @@ it("welcomes a new user once, and nobody on an update", async () => {
     await contact("w@example.com", new Date(Date.now() + 1000));
     await deliverAll();
     expect(sendMail.mock.calls.map(([mail]) => mail.subject)).toEqual(["Welcome to CivicPulse"]);
+});
+
+it("lists only the in-app messages, not the emails and SMS about the same events", async () => {
+    await upsertPreferences(userId, { smsEnabled: true });
+    await handleUserEvent(event("user.registered", { user_id: userId, email: "a@example.com" }), prisma);
+    await handleComplaintEvent(statusEvent("RESOLVED"), prisma);
+    expect([await logs("EMAIL"), await logs("SMS")]).toMatchObject([{ length: 2 }, { length: 1 }]);
+    const api = await serve(buildApp());
+    const { body } = await api.call("GET", "/api/v1/notifications/me", as({ id: userId, role: "CITIZEN" }));
+    await api.close();
+    expect(body).toMatchObject([{ channel: "IN_APP", eventType: "complaint.status_changed" }]);
 });
