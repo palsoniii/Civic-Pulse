@@ -7,4 +7,4 @@ images:
   complaint-service: ghcr.io/palsoniii/civic-pulse/complaint-service:abbb13ddf58f@sha256:ce5286acad262ceb773531770b0ceb6afcc02805add2ee86bd96cee667630cdd
   admin-service: ghcr.io/palsoniii/civic-pulse/admin-service:5f6ebb74d8e2@sha256:56e07b34f89a2fa5424cbd7c6be6320dc376dee1df51cb66b61ace6c050f7791
   gateway: ghcr.io/palsoniii/civic-pulse/gateway:2e00f519a563@sha256:837fe3fb82b7487ea618ddf45309cae04dde5da165c39a51ac9b96e1e1394e32
-  web: ghcr.io/palsoniii/civic-pulse/web:c1b156cedb2a@sha256:12a0d510daffbbaf49ec8e4f689f7eeaecb9a8fac28186f0f668ec7ef0d91dbd
+  web: ghcr.io/palsoniii/civic-pulse/web:9ddfe26c7f1c@sha256:87ad9525e07d5e0b30420c04c992329491a2c6aef83ce94427213181f83975d6
