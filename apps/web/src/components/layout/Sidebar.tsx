@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom';
+import { matchPath, NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -30,6 +30,7 @@ const navItems: NavItem[] = [
 export function Sidebar() {
   const { sidebarOpen, toggleSidebar } = useUiStore();
   const user = useAuthStore((s) => s.user);
+  const { pathname } = useLocation();
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPERADMIN';
 
   const visibleItems = navItems.filter((item) => !item.adminOnly || isAdmin);
@@ -66,7 +67,8 @@ export function Sidebar() {
             <li key={item.to}>
               <NavLink
                 to={item.to}
-                end={item.to === '/dashboard'}
+                // Leaves the highlight to a more specific item, such as "New Complaint" below "Complaints"
+                end={navItems.some(({ to }) => to.startsWith(`${item.to}/`) && matchPath({ path: to, end: false }, pathname))}
                 className={({ isActive }) =>
                   cn(
                     'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
