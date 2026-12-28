@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  afterTest, can, errorPercent, giveUp, isBad, note, press, start, STEPS,
+  afterTest, can, giveUp, isBad, note, press, start, status, STEPS,
   type Mode, type Release, type Step, type Tally, type Version,
 } from './release';
 import { send, watch } from './traffic';
@@ -99,91 +99,74 @@ export function Console() {
       }
       setRelease(current);
       const { tally, seconds } = await watch(current, measure);
-      setRelease(isBad(tally) ? giveUp(current, tally, seconds) : note(press('rollback', current), 'Too few errors to notice in 15 seconds'));
+      setRelease(isBad(tally) ? giveUp(current, tally, seconds) : note(press('rollback', current), 'Too few errors to notice in 20 seconds'));
     });
 
-  const failing = measured && isBad(measured) ? `${errorPercent(measured)}% errors` : undefined;
-  const greenState =
-    green === 'off' ? (failing ? `Taken back: ${failing}` : 'Not released yet')
-    : failing ? `Failing: ${failing}` : split === 0 ? 'Released, nobody on it yet' : `In use by ${split}%`;
+  const now = status(release);
+  const failing = green !== 'off' && !!now.bad;
 
   return (
-    <div className="bg-gray-50 text-gray-900">
-      <header className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-2.5 text-sm">
-          <span className="flex items-center gap-2 font-bold">
-            <span aria-hidden className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-700 text-xs text-white">CP</span>
-            CivicPulse
-          </span>
-          <span className="text-gray-600">Release console</span>
-          <nav aria-label="More" className="ml-auto flex gap-5">
-            <a className="hover:underline" href="#system">The real system</a>
-            <a className="hover:underline" href={CODE}>Code</a>
-          </nav>
-        </div>
-      </header>
+    <main className="mx-auto max-w-6xl px-6 pb-6 pt-5">
+      <h1 className="text-2xl font-bold sm:text-3xl">Report a problem in your city. See it get fixed.</h1>
+      <p className="mt-1.5 max-w-4xl text-gray-600">
+        CivicPulse is where citizens report potholes, leaks and broken lights, and the city assigns and fixes them. This is its real
+        web app with sample data. The services and the Kubernetes cluster behind it do not run on this site.
+      </p>
 
-      <main className="mx-auto max-w-6xl px-6 pb-6 pt-4">
-        <h1 className="text-xl font-bold sm:text-2xl">CivicPulse: citizens report potholes, leaks and broken lights, and the city fixes them.</h1>
-        <p className="mt-1 max-w-4xl text-sm text-gray-600">
-          Two versions of it are here. Open one, or release the new one yourself. This is the project's real web app with sample
-          data in your browser. The services and the Kubernetes cluster behind it do not run on this site.
-        </p>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <VersionCard version="blue" built={built.blue} share={100 - split} title="The old version" preview={<Coordinates />}>
+          To say where a problem is, you type its latitude and longitude.
+        </VersionCard>
+        <VersionCard version="green" built={built.green} share={split} bad={failing} title="The new version" preview={<Map />}>
+          Search for an address or click on the map.
+        </VersionCard>
+      </div>
 
-        <div className="mt-4 grid gap-4 lg:grid-cols-3">
-          <div className="grid gap-4 sm:grid-cols-2 lg:col-span-2">
-            <VersionCard version="blue" built={built.blue} state={`In use by ${100 - split}%`}>
-              The old version. To say where a problem is, people have to type latitude and longitude.
-            </VersionCard>
-            <VersionCard version="green" built={built.green} state={greenState} bad={!!failing}>
-              New: search for the address or tap the map. Complaints show an address instead of numbers.
-            </VersionCard>
-
-            <section aria-labelledby="visitors" className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 id="visitors" className="font-semibold">Who gets which version</h2>
-                <fieldset className="flex rounded-lg border border-gray-300 text-sm">
-                  <legend className="sr-only">How to release</legend>
-                  {(['blue-green', 'canary'] as Mode[]).map((name) => (
-                    <label key={name} className={`cursor-pointer px-3 py-1 first-of-type:rounded-l-lg last-of-type:rounded-r-lg focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-primary-700 ${mode === name ? 'bg-gray-800 font-medium text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
-                      <input
-                        type="radio" name="mode" className="sr-only" checked={mode === name}
-                        onChange={() => !running.current && setRelease({ ...start(name), log })}
-                      />
-                      {name === 'canary' ? 'Canary: a few first' : 'Blue-green: all at once'}
-                    </label>
-                  ))}
-                </fieldset>
-              </div>
-
-              <Bar label="Set" blue={100 - split} green={split} unit="%" />
-              <Bar
-                label="Measured" blue={measured?.blue ?? 0} green={measured?.green ?? 0} unit=""
-                note={measured ? `${measured.failed} failed` : 'Send visitors to measure'}
-              />
-
-              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Release steps">
-                {STEPS[mode].map(({ step, label }) => (
-                  <Press key={step} off={busy || !can(step, release)} onPress={() => onStep(step)} primary={step !== 'rollback'}>
-                    {label}
-                  </Press>
-                ))}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Visitors">
-                <Press off={busy} onPress={() => void sendVisitors()}>Send 100 visitors</Press>
-                <a
-                  href={`/api/visit?open=1&green=${split}`} target="_blank" rel="noreferrer"
-                  className="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-100"
-                >
-                  Open as a visitor
-                </a>
-                <Press off={busy} onPress={() => void releaseBroken()} danger>Release a broken version</Press>
-              </div>
-              {problem && <p role="alert" className="mt-2 text-sm text-danger-700">{problem}</p>}
-            </section>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        <section aria-labelledby="release" className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="release" className="font-semibold">Release console</h2>
+            <fieldset className="flex rounded-lg border border-gray-300 text-sm">
+              <legend className="sr-only">How to release</legend>
+              {(['blue-green', 'canary'] as Mode[]).map((name) => (
+                <label key={name} className={`relative cursor-pointer px-3 py-1 first-of-type:rounded-l-lg last-of-type:rounded-r-lg focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-primary-700 ${mode === name ? 'bg-gray-800 font-medium text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
+                  <input
+                    type="radio" name="mode" className="sr-only" checked={mode === name}
+                    onChange={() => !running.current && setRelease({ ...start(name), log })}
+                  />
+                  {name === 'canary' ? 'Canary' : 'Blue-green'}
+                </label>
+              ))}
+            </fieldset>
           </div>
 
-          <section aria-labelledby="log" className="flex max-h-72 flex-col rounded-xl border border-gray-200 bg-white p-4 shadow-sm lg:max-h-[30rem]">
+          <p role="status" className={`mt-3 flex min-h-[3.25rem] items-center rounded-lg px-3 py-1.5 text-sm ${now.bad ? 'bg-danger-50 text-danger-700' : 'bg-gray-100 text-gray-800'}`}>
+            {now.text}
+          </p>
+
+          <Bar label="Planned split" id="planned" blue={100 - split} green={split} unit="%" />
+          <Bar
+            label="Where visitors really went" id="actual" blue={measured?.blue ?? 0} green={measured?.green ?? 0} unit=""
+            note={measured ? `${measured.failed} failed` : 'No visitors sent yet'}
+          />
+
+          <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Release steps">
+            {STEPS[mode].map(({ step, label }) => (
+              <Press key={step} off={busy || !can(step, release)} onPress={() => onStep(step)} primary={step !== 'rollback'}>
+                {label}
+              </Press>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Try it out">
+            <Press off={busy} onPress={() => void sendVisitors()}>Send 100 visitors</Press>
+            <Press off={busy} onPress={() => void releaseBroken()} danger>Release a broken version</Press>
+          </div>
+          {problem && <p role="alert" className="mt-2 text-sm text-danger-700">{problem}</p>}
+        </section>
+
+        {/* As high as its neighbour, never higher: a long list scrolls */}
+        <section aria-labelledby="log" className="relative min-h-[14rem] rounded-xl border border-gray-200 bg-white shadow-sm">
+          <div className="absolute inset-0 flex flex-col p-4">
             <div className="flex items-center justify-between">
               <h2 id="log" className="font-semibold">What happened</h2>
               <button
@@ -193,11 +176,7 @@ export function Console() {
                 Start again
               </button>
             </div>
-            {log.length === 0 && (
-              <p className="mt-2 text-sm text-gray-600">
-                Nothing yet. Press “{STEPS[mode][0].label}”, or “Release a broken version” and watch it being taken back.
-              </p>
-            )}
+            {log.length === 0 && <p className="mt-2 text-sm text-gray-600">Every step you take is listed here.</p>}
             <ol role="log" aria-live="polite" tabIndex={0} aria-labelledby="log" className="mt-2 flex-1 space-y-2 overflow-y-auto text-sm">
               {log.map(({ at, text }, i) => (
                 <li key={log.length - i} className="flex gap-3">
@@ -206,10 +185,10 @@ export function Console() {
                 </li>
               ))}
             </ol>
-          </section>
-        </div>
-      </main>
-    </div>
+          </div>
+        </section>
+      </div>
+    </main>
   );
 }
 
@@ -218,39 +197,67 @@ const colours = {
   green: { name: 'Green', dot: 'bg-green-700', edge: 'border-t-green-700', button: 'bg-green-700 hover:bg-green-800' },
 };
 
-function VersionCard({ version, built, state, bad, children }: {
-  version: Version; built: Built[Version]; state: string; bad?: boolean; children: ReactNode;
+function VersionCard({ version, built, share, bad, title, preview, children }: {
+  version: Version; built: Built[Version]; share: number; bad?: boolean; title: string; preview: ReactNode; children: ReactNode;
 }) {
   const { name, edge, button } = colours[version];
-  const health = built === 'loading' ? 'Checking…' : built === 'missing' ? 'Not reachable' : bad ? 'Unhealthy' : 'Healthy';
+  const health = built === 'loading' ? 'Checking…' : built === 'missing' ? 'Not reachable' : bad ? 'Failing' : 'Healthy';
   return (
-    <article aria-label={name} className={`flex flex-col rounded-xl border border-t-4 border-gray-200 bg-white p-4 shadow-sm ${edge}`}>
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-lg font-bold">
-          {name} {typeof built === 'object' && <span className="text-sm font-medium text-gray-600">{built.label}, commit {built.commit}</span>}
-        </h2>
-        <span className={`text-sm font-medium ${health === 'Healthy' ? 'text-green-700' : health === 'Checking…' ? 'text-gray-500' : 'text-danger-700'}`}>
-          <span aria-hidden>{health === 'Healthy' ? '✓ ' : health === 'Checking…' ? '' : '✕ '}</span>{health}
-        </span>
+    <article aria-label={name} className={`flex gap-4 rounded-xl border border-t-4 border-gray-200 bg-white p-4 shadow-sm ${edge}`}>
+      <div className="flex flex-1 flex-col">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h2 className="text-lg font-bold">{name}</h2>
+          <span className={`text-sm font-medium ${health === 'Healthy' ? 'text-green-700' : health === 'Checking…' ? 'text-gray-500' : 'text-danger-700'}`}>
+            <span aria-hidden>{health === 'Healthy' ? '✓ ' : health === 'Checking…' ? '' : '✕ '}</span>{health}
+          </span>
+        </div>
+        <p className="mt-1 flex-1 text-sm text-gray-700"><strong className="font-semibold">{title}{typeof built === 'object' && `, ${built.label}`}.</strong> {children}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <a href={`/${version}/`} className={`inline-flex h-10 items-center rounded-lg px-5 text-sm font-semibold text-white ${button}`}>
+            Open {name}
+          </a>
+          <span className="text-sm text-gray-600">Gets {share}% of visitors</span>
+        </div>
       </div>
-      <p className="mt-1 flex-1 text-sm text-gray-700">{children}</p>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <a href={`/${version}/`} className={`inline-flex h-10 items-center rounded-lg px-5 text-sm font-semibold text-white ${button}`}>
-          Open {name}
-        </a>
-        <span className="text-right text-sm text-gray-600">{state}</span>
-      </div>
+      <div aria-hidden className="hidden w-40 shrink-0 self-center lg:block">{preview}</div>
     </article>
   );
 }
 
-function Bar({ label, blue, green, unit, note }: { label: string; blue: number; green: number; unit: string; note?: string }) {
+/** How Blue asks for a place */
+function Coordinates() {
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
+      {[['Latitude', '19.0544'], ['Longitude', '72.8293']].map(([name, value]) => (
+        <div key={name}>
+          {name}
+          <div className="mt-0.5 rounded border border-gray-300 bg-white px-2 py-1 tabular-nums text-gray-900">{value}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** How Green asks for it. Drawn, not a real map */
+function Map() {
+  return (
+    <svg viewBox="0 0 160 112" className="w-full rounded-lg border border-gray-200">
+      <rect width="160" height="112" className="fill-green-50" />
+      <path d="M0 0h38c10 30-14 60 4 112H0z" className="fill-blue-100" />
+      <path d="M50 0c6 40-8 70 6 112M40 40l120-14M46 82l114-10M104 0l10 112" className="fill-none stroke-white" strokeWidth="7" />
+      <path d="M109 60c-8-11-13-16-13-24a13 13 0 0 1 26 0c0 8-5 13-13 24z" className="fill-red-600" />
+      <circle cx="109" cy="36" r="4.5" className="fill-white" />
+    </svg>
+  );
+}
+
+function Bar({ label, id, blue, green, unit, note }: { label: string; id: string; blue: number; green: number; unit: string; note?: string }) {
   const total = blue + green;
   return (
     <div className="mt-3">
       <div className="flex justify-between text-sm">
         <span className="text-gray-600">{label}</span>
-        <span className="tabular-nums" data-testid={label.toLowerCase()}>
+        <span className="tabular-nums" data-testid={id}>
           {total > 0 && <>Blue {blue}{unit} · Green {green}{unit}{note && ' · '}</>}{note}
         </span>
       </div>

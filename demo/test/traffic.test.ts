@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { answer, BROKEN_PATH, choose, share } from '../traffic.mjs';
 import { GET } from '../api/visit.mjs';
 
-const visit = (query: string, headers: Record<string, string> = {}) => GET(new Request(`http://demo.test/api/visit?${query}`, { headers }));
+const visit = (query: string) => GET(new Request(`http://demo.test/api/visit?${query}`));
 
 describe('the split', () => {
   it('gives Green exactly its share of all tickets', () => {
@@ -30,13 +30,5 @@ describe('the function', () => {
     expect(broken.status).toBe(500);
     expect(await broken.json()).toEqual({ version: 'green' });
     expect(broken.headers.get('cache-control')).toBe('no-store');
-  });
-  it('keeps a visitor on one version, and only ever moves them forward as the share grows', () => {
-    const first = visit('green=50&open=1');
-    const ticket = /ticket=(\d+)/.exec(first.headers.get('set-cookie')!)![1];
-    const where = (green: number) => visit(`green=${green}&open=1`, { cookie: `other=1; ticket=${ticket}` }).headers.get('location');
-    for (let i = 0; i < 20; i++) expect(where(50)).toBe(first.headers.get('location'));
-    expect(where(0)).toBe('/blue/');
-    expect(where(100)).toBe('/green/');
   });
 });

@@ -55,59 +55,57 @@ const facts: [string, ReactNode][] = [
 
 export function System() {
   return (
-    <div className="border-t border-gray-200 bg-white text-gray-900">
-      <div id="system" className="mx-auto max-w-6xl space-y-10 px-6 py-10">
-        <section aria-labelledby="real">
-          <h2 id="real" className="text-xl font-bold">The real system</h2>
-          <p className="mt-1 max-w-3xl text-sm text-gray-600">
-            It is in the code, and every change is tested in CI on a throwaway Kubernetes cluster. It is not running on this site.
-          </p>
-          <div className="mt-4 grid items-start gap-6 lg:grid-cols-5">
-            <div className="lg:col-span-3"><Architecture /></div>
-            <dl className="space-y-3 text-sm lg:col-span-2">
-              {facts.map(([name, text]) => (
-                <div key={name}>
-                  <dt className="font-semibold">{name}</dt>
-                  <dd className="text-gray-700">{text}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </section>
+    <main className="mx-auto max-w-6xl space-y-10 px-6 py-8">
+      <section aria-labelledby="real">
+        <h1 id="real" className="text-2xl font-bold">The real system</h1>
+        <p className="mt-1 max-w-3xl text-sm text-gray-600">
+          It is in the code, and every change is tested in CI on a throwaway Kubernetes cluster. It is not running on this site.
+        </p>
+        <div className="mt-4 grid items-start gap-6 lg:grid-cols-5">
+          <div className="lg:col-span-3"><Architecture /></div>
+          <dl className="space-y-3 text-sm lg:col-span-2">
+            {facts.map(([name, text]) => (
+              <div key={name}>
+                <dt className="font-semibold">{name}</dt>
+                <dd className="text-gray-700">{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
 
-        <section aria-labelledby="recordings">
-          <h2 id="recordings" className="text-xl font-bold">Two real releases on Kubernetes, recorded</h2>
-          <p className="mt-1 max-w-3xl text-sm text-gray-600">
-            Measured on a local cluster on a laptop, with 10 requests a second from made-up visitors.
-          </p>
-          <div className="mt-4 grid gap-6 lg:grid-cols-2">
-            <figure>
-              <img src="/release-good.gif" width="860" height="300" loading="lazy" className="h-auto w-full rounded-lg border border-gray-200" alt="Recording: the new version starts, is tested, gets all users, and is watched" />
-              <figcaption className="mt-2 text-sm"><strong>A good release: 0 of 4,296 requests failed.</strong> Three services, one with a database change. Shown five times as fast.</figcaption>
-            </figure>
-            <figure>
-              <img src="/release-rollback.gif" width="860" height="300" loading="lazy" className="h-auto w-full rounded-lg border border-gray-200" alt="Recording: errors after the switch, the check fails, users go back to the old version" />
-              <figcaption className="mt-2 text-sm"><strong>A bad release: rolled back after 20 seconds.</strong> The test before the switch did not open the broken page. 33 of 736 requests failed.</figcaption>
-            </figure>
-          </div>
-        </section>
+      <section aria-labelledby="recordings">
+        <h2 id="recordings" className="text-xl font-bold">Two real releases on Kubernetes, recorded</h2>
+        <p className="mt-1 max-w-3xl text-sm text-gray-600">
+          Measured on a local cluster on a laptop, with 10 requests a second from made-up visitors.
+        </p>
+        <div className="mt-4 grid gap-6 lg:grid-cols-2">
+          <figure>
+            <img src="/release-good.gif" width="860" height="300" loading="lazy" className="h-auto w-full rounded-lg border border-gray-200" alt="Recording: the new version starts, is tested, gets all users, and is watched" />
+            <figcaption className="mt-2 text-sm"><strong>A good release: 0 of 4,296 requests failed.</strong> Three services, one with a database change. Shown five times as fast.</figcaption>
+          </figure>
+          <figure>
+            <img src="/release-rollback.gif" width="860" height="300" loading="lazy" className="h-auto w-full rounded-lg border border-gray-200" alt="Recording: errors after the switch, the check fails, users go back to the old version" />
+            <figcaption className="mt-2 text-sm"><strong>A bad release: rolled back after 20 seconds.</strong> The test before the switch did not open the broken page. 33 of 736 requests failed.</figcaption>
+          </figure>
+        </div>
+      </section>
 
-        <section aria-labelledby="differs">
-          <h2 id="differs" className="text-xl font-bold">How this demo differs from the real system</h2>
-          <ul className="mt-2 max-w-4xl list-disc space-y-1 pl-5 text-sm text-gray-700">
-            <li>The web app is the real one, but a small program in your browser answers it, with the same rules. There is no database, and nobody else sees your changes.</li>
-            <li>The router here is one function on Vercel that picks a version for every request and answers for it. It plays the part of Argo Rollouts and is not the project's API gateway, which is a separate service in the code.</li>
-            <li>The real cluster switches everyone at once, after a test (blue-green). Canary is only shown here. The limit is the same: more than 2% errors and the release is taken back.</li>
-          </ul>
-        </section>
+      <section aria-labelledby="differs">
+        <h2 id="differs" className="text-xl font-bold">How this demo differs from the real system</h2>
+        <ul className="mt-2 max-w-4xl list-disc space-y-1 pl-5 text-sm text-gray-700">
+          <li>The web app is the real one, but a small program in your browser answers it, with the same rules. There is no database, and nobody else sees your changes.</li>
+          <li>The router here is one function on Vercel that picks a version for every request and answers for it. It plays the part of Argo Rollouts and is not the project's API gateway, which is a separate service in the code.</li>
+          <li>The real cluster switches everyone at once, after a test (blue-green). Canary is only shown here. The limit is the same: more than 2% errors and the release is taken back.</li>
+        </ul>
+      </section>
 
-        <nav aria-label="Source" className="flex flex-wrap gap-x-6 gap-y-2 border-t border-gray-200 pt-6 text-sm font-medium text-primary-700">
-          <a className="hover:underline" href={CODE}>Code on GitHub</a>
-          <a className="hover:underline" href={`${CODE}/actions/workflows/ci.yml`}>CI runs</a>
-          <a className="hover:underline" href={`${CODE}/tree/main/docs/adr`}>Decision records</a>
-          <a className="hover:underline" href={`${CODE}#readme`}>README</a>
-        </nav>
-      </div>
-    </div>
+      <nav aria-label="Source" className="flex flex-wrap gap-x-6 gap-y-2 border-t border-gray-200 pt-6 text-sm font-medium text-primary-700">
+        <a className="hover:underline" href={CODE}>Code on GitHub</a>
+        <a className="hover:underline" href={`${CODE}/actions/workflows/ci.yml`}>CI runs</a>
+        <a className="hover:underline" href={`${CODE}/tree/main/docs/adr`}>Decision records</a>
+        <a className="hover:underline" href={`${CODE}#readme`}>README</a>
+      </nav>
+    </main>
   );
 }

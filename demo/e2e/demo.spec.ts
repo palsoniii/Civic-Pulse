@@ -142,7 +142,7 @@ test('unknown pages, and registration', async ({ page }) => {
 });
 
 const measured = async (page: Page) => {
-  const text = await page.getByTestId('measured').textContent();
+  const text = await page.getByTestId('actual').textContent();
   const [, blue, green, failed] = /Blue (\d+) · Green (\d+) · (\d+) failed/.exec(text!)!.map(Number);
   return { blue, green, failed };
 };
@@ -158,60 +158,66 @@ test('blue-green: release, test, switch everyone, roll back', async ({ page }) =
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Switch everyone' })).toBeDisabled();
   await press(page, 'Release Green');
-  await expect(page.getByTestId('set')).toHaveText('Blue 100% · Green 0%');
+  await expect(page.getByTestId('planned')).toHaveText('Blue 100% · Green 0%');
   expect(await sendVisitors(page)).toEqual({ blue: 100, green: 0, failed: 0 });
-  await press(page, 'Test Green');
+  await press(page, 'Test it');
   await expect(page.getByRole('log')).toContainText('Test passed: 10 of 10');
   await press(page, 'Switch everyone');
-  await expect(page.getByTestId('set')).toHaveText('Blue 0% · Green 100%');
+  await expect(page.getByTestId('planned')).toHaveText('Blue 0% · Green 100%');
   expect(await sendVisitors(page)).toEqual({ blue: 0, green: 100, failed: 0 });
   await press(page, 'Roll back');
   expect(await sendVisitors(page)).toEqual({ blue: 100, green: 0, failed: 0 });
 });
 
-test('canary: 10, 50, 100, roll back, and a visitor who stays on a version', async ({ page, context }) => {
+test('canary: 10, 50, 100, roll back', async ({ page }) => {
   await page.goto('/');
-  await page.getByText('Canary: a few first').click();
-  await press(page, 'Green gets 10%');
+  await page.getByText('Canary', { exact: true }).click();
+  await press(page, '10% to Green');
   const few = await sendVisitors(page);
   expect(few.blue + few.green).toBe(100);
   expect(few.green).toBeLessThan(35); // one in a billion runs is unlucky enough
-  await press(page, '50%');
+  await press(page, '50% to Green');
   const half = await sendVisitors(page);
   expect(half.green).toBeGreaterThan(20);
   expect(half.green).toBeLessThan(80);
 
-  const openAsVisitor = async () => {
-    const opened = context.waitForEvent('page');
-    await page.getByRole('link', { name: 'Open as a visitor' }).click();
-    const tab = await opened;
-    await tab.waitForURL(/\/(blue|green)\//);
-    const version = new URL(tab.url()).pathname.split('/')[1];
-    await tab.close();
-    return version;
-  };
-  const mine = await openAsVisitor();
-  expect(await openAsVisitor()).toBe(mine);
-  await press(page, '100%');
-  expect(await openAsVisitor()).toBe('green');
+  await press(page, '100% to Green');
+  await expect(page.getByTestId('planned')).toHaveText('Blue 0% · Green 100%');
   await press(page, 'Roll back');
-  expect(await openAsVisitor()).toBe('blue');
+  await expect(page.getByTestId('planned')).toHaveText('Blue 100% · Green 0%');
 });
 
 test.describe('a broken version', () => {
   test.use({ expected: [/status of 500/] });
-  for (const mode of ['Blue-green: all at once', 'Canary: a few first']) {
+  for (const mode of ['Blue-green', 'Canary']) {
     test(`is taken back by itself (${mode})`, async ({ page }) => {
       await page.goto('/');
-      await page.getByText(mode).click();
+      await page.getByText(mode, { exact: true }).click();
       await press(page, 'Release a broken version');
+      // It can be seen going wrong, before it is taken back
+      await expect(page.getByRole('article', { name: 'Green' })).toContainText('Failing', { timeout: 20_000 });
+      await expect(page.getByRole('status')).toContainText('Rolling back…');
       await expect(page.getByRole('log')).toContainText(/Error rate of Green \d+%, rolled back after \d+\.\d s\. \d+ of \d+ requests failed/, { timeout: 20_000 });
-      await expect(page.getByTestId('set')).toHaveText('Blue 100% · Green 0%');
-      await expect(page.getByRole('article', { name: 'Green' })).toContainText('Unhealthy');
+      await expect(page.getByTestId('planned')).toHaveText('Blue 100% · Green 0%');
+      await expect(page.getByRole('article', { name: 'Green' })).toContainText('Healthy');
+      await expect(page.getByRole('status')).toContainText('rolled back by itself. Everyone is on Blue again');
       expect((await measured(page)).failed).toBeGreaterThan(0);
       expect(await sendVisitors(page)).toEqual({ blue: 100, green: 0, failed: 0 });
     });
   }
+});
+
+test('the real system has its own tab', async ({ page }) => {
+  await page.goto('/');
+  const system = page.getByRole('heading', { name: 'The real system', exact: true });
+  await expect(system).toBeHidden();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'The real system' }).click();
+  await expect(system).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Release Green' })).toBeHidden();
+  await page.reload();
+  await expect(system).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Release Green' })).toBeVisible();
 });
 
 test('two visitors do not see each other', async ({ page, browser, baseURL }) => {
@@ -234,6 +240,6 @@ test('the start page fits a laptop, and works with the keyboard', async ({ page 
   await page.keyboard.press('Enter');
   await expect(release).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Test Green' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Test it' })).toBeFocused();
   expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe('solid');
 });
