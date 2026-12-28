@@ -181,14 +181,14 @@ async function traffic(reporters: User[], stop: () => boolean) {
                 const res = await stack.call("PATCH", `/complaints/${complaint.id}/status`, boss, { status: next });
                 if (res.status === 200) { complaint.status = next; complaint.changes += 1; } else failures.push(`change ${res.status}`);
             }
-            await sleep(250); // stays below 100 requests a minute per user
+            await sleep(650); // stays below 100 requests a minute per user, however fast the answers are
         }
     }));
     return { created, failures };
 }
 
 it("replaces every instance under load: no failed request, no lost event, no duplicate", async () => {
-    const reporters = await Promise.all([1, 2, 3, 4].map(() => stack.signUp()));
+    const reporters = await Promise.all(Array.from({ length: 9 }, () => stack.signUp()));
     let done = false;
     const load = traffic(reporters, () => done);
 
@@ -205,7 +205,7 @@ it("replaces every instance under load: no failed request, no lost event, no dup
 }, 180_000);
 
 it("delivers everything after instances are killed without warning", async () => {
-    const reporters = await Promise.all([1, 2].map(() => stack.signUp()));
+    const reporters = await Promise.all(Array.from({ length: 5 }, () => stack.signUp()));
     let done = false;
     const load = traffic(reporters, () => done);
     await sleep(500);
@@ -230,7 +230,7 @@ it("delivers everything after instances are killed without warning", async () =>
 }, 120_000);
 
 it("recovers by itself when Redis restarts", async () => {
-    const reporters = await Promise.all([1, 2].map(() => stack.signUp()));
+    const reporters = await Promise.all(Array.from({ length: 5 }, () => stack.signUp()));
     let done = false;
     const load = traffic(reporters, () => done);
     await sleep(500);
@@ -255,7 +255,7 @@ it("accepts complaints with every worker stopped, and delivers their notificatio
     await until(async () => stack.mail.mails.filter((m) => m.to === citizen.email).length).toBe(1);
     await Promise.all(DATABASE_SERVICES.flatMap((service) => stack.only(service, "worker")).map((i) => stack.terminate(i)));
 
-    const end = Date.now() + 1500;
+    const end = Date.now() + 2500;
     const { created, failures } = await traffic([citizen], () => Date.now() > end);
     expect(failures).toEqual([]);
     expect(created.length).toBeGreaterThan(2);

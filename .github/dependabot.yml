@@ -11,10 +11,14 @@ updates:
     directory: /infra/docker
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore: # we stay on the long-term version, and .nvmrc and @types/node have to move with it
+      - { dependency-name: node, update-types: ["version-update:semver-major"] }
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore: # cannot read the files of an older one, so it needs a planned move of the data
+      - { dependency-name: postgres, update-types: ["version-update:semver-major"] }
   - package-ecosystem: github-actions
     directories: [/, /.github/actions/image]
     schedule: { interval: weekly }
