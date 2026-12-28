@@ -80,6 +80,7 @@ export const CreateComplaintSchema = z.object({
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   location: ComplaintLocationSchema.optional(),
+  address: z.string().trim().min(1).max(300).optional(),
   priority: PriorityZod.optional(),
 }).superRefine((value, ctx) => {
   const hasFlat = typeof value.lat === "number" && typeof value.lng === "number";
