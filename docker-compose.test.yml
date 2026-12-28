@@ -3,6 +3,8 @@ name: civicpulse-test
 services:
   postgres:
     image: postgres:15-alpine
+    # The end-to-end tests run about 25 processes with up to 5 connections each
+    command: postgres -c max_connections=150
     environment:
       POSTGRES_USER: test
       POSTGRES_PASSWORD: test

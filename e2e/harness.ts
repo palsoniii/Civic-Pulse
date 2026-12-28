@@ -17,7 +17,8 @@ const DATABASES: Record<string, string> = {
 };
 const SERVICES = [...Object.keys(DATABASES), "gateway"];
 
-export const databaseUrl = (service: string): string => `${PG}/${DATABASES[service]}`;
+/** Five connections per process, as in the cluster. Prisma would open more the more processor cores there are. */
+export const databaseUrl = (service: string): string => `${PG}/${DATABASES[service]}?connection_limit=5`;
 export const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** Below the range systems use for outgoing connections. One of those could take the port before the service does. */
