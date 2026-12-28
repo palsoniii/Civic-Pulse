@@ -1,0 +1,47 @@
+# Tested by alerts.test.yml: scripts/test-alerts.sh
+groups:
+  - name: civicpulse
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum by (service, version) (rate(http_request_duration_seconds_count{status=~"5.."}[5m]))
+            / sum by (service, version) (rate(http_request_duration_seconds_count[5m])) > 0.05
+          and sum by (service, version) (increase(http_request_duration_seconds_count{status=~"5.."}[5m])) >= 5
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.version }} fails {{ $value | humanizePercentage }} of its requests"
+
+      - alert: SlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (service, version, le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+          and sum by (service, version) (increase(http_request_duration_seconds_count[5m])) >= 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "One in 20 requests to {{ $labels.service }} {{ $labels.version }} takes longer than {{ $value | humanizeDuration }}"
+
+      # Counts names that answered in the last day. `up == 0` alone would miss a container that is gone, because
+      # its name is then gone as well. One copy of two may stop, as in a blue-green switch
+      - alert: ServiceDown
+        expr: |
+          max by (app) (max_over_time(up{job="civicpulse"}[1d]))
+          unless max by (app) (up{job="civicpulse"}) == 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "No copy of {{ $labels.app }} is running"
+
+      - alert: OutboxNotDraining
+        expr: max by (service, stream) (outbox_oldest_age_seconds) > 60
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} has not published an event for {{ $value | humanizeDuration }}. Check its worker and Redis"
+
+      # Not increase(): a worker that starts with a dead letter would never have shown the lower number
+      - alert: NewDeadLetter
+        expr: max by (stream) (event_dead_letters_added) > min by (stream) (min_over_time(event_dead_letters_added[10m]))
+        labels: { severity: critical }
+        annotations:
+          summary: "An event in {{ $labels.stream }} failed for good. See docs/adr/0003-event-retries.md for how to look at it and replay it"

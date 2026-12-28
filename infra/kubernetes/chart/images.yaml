@@ -1,0 +1,10 @@
+# Which version of each service runs: repository:tag@digest. The tag is the version that metrics and traces show.
+# Changing one line here releases that one service.
+images:
+  user-service: ghcr.io/palsoniii/civic-pulse/user-service:f2f6ebcbc0af@sha256:1245d9fb6daf2724e8c0a9c4a6fc6e0c773f3c0c12244bd1ee6bb97b4417728b
+  notification-service: ghcr.io/palsoniii/civic-pulse/notification-service:f5617d10ae8e@sha256:bbbdd257e6a5cd2a26ea712c7d2005d6e7c944f0bd24d9b67c029bba3043c4d2
+  media-service: ghcr.io/palsoniii/civic-pulse/media-service:ecf9816891da@sha256:ff5da1f31ff7b0a08ccd83584ee2636bd1fd93ae0c93f3fa303734bf2e3bc0e6
+  complaint-service: ghcr.io/palsoniii/civic-pulse/complaint-service:ccd7dac23ad8@sha256:4a0b921b173ae1f73edd255d9f9385751bde52a6c91c414c2cd020f236ef3e23
+  admin-service: ghcr.io/palsoniii/civic-pulse/admin-service:b0a6daebd366@sha256:e867c29c3aebde0408fe7db5fbcef414ffda550a8937964959e92f0db151e86d
+  gateway: ghcr.io/palsoniii/civic-pulse/gateway:79d60ea8d543@sha256:3ac61a5aad8a9762f5810a7368885def6ec2e80d210d8c5eaf806569fb6f94aa
+  web: ghcr.io/palsoniii/civic-pulse/web:439d3c9baaac@sha256:30e82c0658a521ef2d363d2840458a7e9444ef1bf580fa5a773f2aac963b6715

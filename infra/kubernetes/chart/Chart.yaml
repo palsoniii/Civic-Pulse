@@ -1,0 +1,4 @@
+apiVersion: v2
+name: civicpulse
+description: CivicPulse with its databases and monitoring, on one small Kubernetes server
+version: 1.0.0

@@ -1,0 +1,169 @@
+{{- define "prometheusConfig" -}}
+prometheus.yml: |
+  global:
+    # Short, because a release is judged by these numbers and a bad one should not stay long
+    scrape_interval: 5s
+    evaluation_interval: 15s
+  rule_files: [alerts.yml]
+  scrape_configs:
+    - job_name: civicpulse
+      # Every pod with a port called "metrics". Two of a service during a release
+      kubernetes_sd_configs:
+        - role: pod
+          namespaces: { names: [{{ .Release.Namespace }}] }
+      relabel_configs:
+        - { source_labels: [__meta_kubernetes_pod_container_port_name], regex: metrics, action: keep }
+        # Jobs and pods that have ended
+        - { source_labels: [__meta_kubernetes_pod_phase], regex: Succeeded|Failed, action: drop }
+        - { source_labels: [__meta_kubernetes_pod_label_app], target_label: app }
+alerts.yml: |
+  {{- .Files.Get "files/alerts.yml" | nindent 2 }}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: prometheus, annotations: { {{ include "wave" -5 }} } }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: prometheus, annotations: { {{ include "wave" -5 }} } }
+rules: [{ apiGroups: [""], resources: [pods], verbs: [get, list, watch] }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: prometheus, annotations: { {{ include "wave" -5 }} } }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus }
+subjects: [{ kind: ServiceAccount, name: prometheus }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: prometheus, annotations: { {{ include "wave" -5 }} } }
+data:
+  {{- include "prometheusConfig" . | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana, annotations: { {{ include "wave" -5 }} } }
+data:
+  provisioning.yml: |
+    {{- .Files.Get "files/grafana/provisioning.yml" | nindent 4 }}
+  dashboards.yml: |
+    {{- .Files.Get "files/grafana/dashboards.yml" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana-dashboards, annotations: { {{ include "wave" -5 }} } }
+data:
+  {{- range $path, $_ := .Files.Glob "files/grafana/dashboards/*.json" }}
+  {{ base $path }}: {{ $.Files.Get $path | quote }}
+  {{- end }}
+{{- $config := include "prometheusConfig" . | sha256sum | trunc 8 }}
+{{- $boards := .Files.Glob "files/grafana/**" | toYaml | sha256sum | trunc 8 }}
+{{- range list (dict "name" "prometheus" "port" 9090) (dict "name" "grafana" "port" 3000) (dict "name" "jaeger" "port" 4318) }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: {{ .name }}, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { app: {{ .name }} }
+  ports: [{ name: http, port: {{ .port }} }{{ if eq .name "jaeger" }}, { name: ui, port: 16686 }{{ end }}]
+{{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: prometheus, annotations: { {{ include "wave" -5 }} } }
+spec:
+  serviceName: prometheus
+  selector: { matchLabels: { app: prometheus } }
+  template:
+    metadata:
+      labels: { app: prometheus }
+      annotations: { config: {{ $config | quote }} } # restarts it when the settings or rules change
+    spec:
+      {{- include "podSecurity" 65534 | replace "automountServiceAccountToken: false" "serviceAccountName: prometheus" | nindent 6 }}
+      containers:
+        - name: prometheus
+          image: {{ .Values.thirdParty.prometheus }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/data
+            - --storage.tsdb.retention.time=7d
+            - --storage.tsdb.retention.size=1GB
+          ports: [{ containerPort: 9090 }]
+          readinessProbe: { httpGet: { path: /-/ready, port: 9090 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: config, mountPath: /etc/prometheus }
+      volumes: [{ name: config, configMap: { name: prometheus } }]
+  {{- include "volumeClaim" .Values.disk.prometheus | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: grafana, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { matchLabels: { app: grafana } }
+  template:
+    metadata:
+      labels: { app: grafana }
+      annotations: { config: {{ $boards | quote }} }
+    spec:
+      {{- include "podSecurity" 472 | nindent 6 }}
+      containers:
+        - name: grafana
+          image: {{ .Values.thirdParty.grafana }}
+          ports: [{ containerPort: 3000 }]
+          env: # read-only and without a login, as in docker-compose.yml. Not reachable from outside
+            - { name: GOMEMLIMIT, value: 400MiB }
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }
+            - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer }
+            - { name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true" }
+            - { name: GF_AUTH_BASIC_ENABLED, value: "false" }
+            - { name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false" }
+            - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true" }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /etc/civicpulse/dashboards/overview.json }
+          readinessProbe: { httpGet: { path: /api/health, port: 3000 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 25m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: tmp, mountPath: /tmp }
+            - { name: config, mountPath: /etc/grafana/provisioning/datasources/civicpulse.yml, subPath: provisioning.yml }
+            - { name: config, mountPath: /etc/grafana/provisioning/dashboards/civicpulse.yml, subPath: dashboards.yml }
+            - { name: dashboards, mountPath: /etc/civicpulse/dashboards }
+      volumes:
+        - { name: data, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+        - { name: config, configMap: { name: grafana } }
+        - { name: dashboards, configMap: { name: grafana-dashboards } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: jaeger, annotations: { {{ include "wave" -5 }} } }
+spec:
+  strategy: { type: Recreate } # traces are in memory, two copies would each have half
+  selector: { matchLabels: { app: jaeger } }
+  template:
+    metadata: { labels: { app: jaeger } }
+    spec:
+      {{- include "podSecurity" 10001 | nindent 6 }}
+      containers:
+        - name: jaeger
+          image: {{ .Values.thirdParty.jaeger }}
+          args: ["--set=extensions.jaeger_storage.backends.some_storage.memory.max_traces=5000"]
+          ports: [{ containerPort: 4318 }, { containerPort: 16686 }]
+          env: [{ name: GOMEMLIMIT, value: 200MiB }]
+          readinessProbe: { httpGet: { path: /status, port: 13133 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
