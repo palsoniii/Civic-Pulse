@@ -1,7 +1,7 @@
 # One image recipe for the gateway and every backend service:
 #   docker build -f infra/docker/service.Dockerfile --build-arg SERVICE=user-service --build-arg PORT=3001 .
 # The image runs the service, its worker (RUN_MODE=worker) or its migrations (prisma migrate deploy).
-FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS base
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Prisma picks its database engine by looking at openssl
 RUN apk add --no-cache openssl
 WORKDIR /app
