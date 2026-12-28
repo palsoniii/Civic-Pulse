@@ -6,7 +6,7 @@
 
 CivicPulse models the full lifecycle of a municipal complaint system — citizens report civic issues (potholes, water leaks, streetlight failures), the platform routes them through department assignment, tracks SLA compliance, and notifies citizens as status changes. Built as five independently deployable Node.js services behind a single API gateway, with Redis Streams driving async workflows and per-service PostgreSQL databases enforcing domain isolation.
 
-[![Node.js](https://img.shields.io/badge/Node.js-Express%204-339933?logo=node.js&logoColor=white)](https://expressjs.com/)
+[![Node.js](https://img.shields.io/badge/Node.js-Express%205-339933?logo=node.js&logoColor=white)](https://expressjs.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15%20%7C%20Prisma%205-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-Streams-DC382D?logo=redis&logoColor=white)](https://redis.io/)
@@ -29,6 +29,7 @@ CivicPulse models the full lifecycle of a municipal complaint system — citizen
 - [Getting Started](#getting-started)
 - [Environment Variables](#environment-variables)
 - [Running the Services](#running-the-services)
+- [The public demo](#the-public-demo)
 - [Releases on Kubernetes](#releases-on-kubernetes)
 - [API Reference](#api-reference)
 - [Known Limitations](#known-limitations)
@@ -369,6 +370,7 @@ packages/
   shared-middleware/     Logging, errors, validation, service tokens, metrics, traces, start and shutdown
   shared-redis/          Redis clients, outbox, event consumers
 
+demo/                    The public demo: the web app with sample data, and the release console
 e2e/                     Two of every service, tested together
 infra/docker/            One Dockerfile for all services, one for web
 infra/observability/     Dashboards, alert rules and their tests
@@ -510,9 +512,32 @@ docker compose exec admin-worker node dist/scripts/backfill-complaint-view.js
 
 That update also signs everyone out once.
 
+## The public demo
+
+The folder `demo/` builds one static site with two small functions: the release console at `/`, and the web app at `/blue/` and `/green/`.
+
+- **Blue** is built from the last commit before the map (`3b7c243`), **Green** from `apps/web` as it is now. Nothing in `apps/web` knows about the demo: `demo/build.mjs` swaps in what differs while building.
+- A small program in the browser answers the app's requests, with the rules of the services. Changes stay in the visitor's browser.
+- `demo/api/visit.mjs` is the router: it picks a version for every request. The split comes from the visitor's own browser, so nobody changes what others see. It plays the part of Argo Rollouts, not of the project's API gateway.
+
+```bash
+npm ci && npm ci --prefix demo
+npm run build --prefix demo && npm start --prefix demo   # http://localhost:4300
+npm test --prefix demo                                   # needs `npm run build` once in the main folder
+npx --prefix demo playwright install chromium --only-shell && npm run test:browser --prefix demo
+```
+
+It is published by hand, never by a push. In `demo/`, signed in to Vercel:
+
+```bash
+npx vercel@69.10.0 build --prod && npx vercel@69.10.0 deploy --prebuilt --prod
+```
+
+To protect the free quota, Vercel's firewall lets one address call `/api/` 1000 times a minute.
+
 ## Releases on Kubernetes
 
-The same images run on Kubernetes, where a new version replaces the old one without losing a request, and goes away by itself if it is bad. On your own machine, or on [a free server](#a-public-demo-for-free).
+The same images run on Kubernetes, where a new version replaces the old one without losing a request, and goes away by itself if it is bad. On your own machine; the code for [a cloud server](#on-a-cloud-server) is there too, but not in use.
 
 ```mermaid
 flowchart LR
@@ -584,9 +609,9 @@ flowchart LR
 
 GitHub has no access to the cluster: Argo CD reads the branch `deploy`, which only the pipeline writes to. Reverting a commit there brings the old image back without a build. Why: [ADR 9](docs/adr/0009-delivery-pipeline.md).
 
-### A public demo, for free
+### On a cloud server
 
-Not online yet. Everything for it is here and tested on the local cluster: a server at Oracle Cloud as Terraform code, HTTPS, encrypted secrets, nightly backups, alerts on your phone, and a demo mode that is safe to leave open to everyone.
+**Written and tested locally, not deployed.** Everything for it is here and tested on the local cluster: a server at Oracle Cloud as Terraform code, HTTPS, encrypted secrets, nightly backups, alerts on your phone, and a demo mode that is safe to leave open to everyone.
 
 ```bash
 scripts/k8s/test-production.sh   # after up.sh. Deletes the data of the local cluster
@@ -615,12 +640,15 @@ Full per-service route lists (individual endpoints for complaint status updates,
 
 Being direct about this rather than leaving it implicit:
 
+- **The backend is not online.** The public demo is the web app with sample data; the services, databases, Redis and Kubernetes run on your machine and in CI. The code for a cloud server was only tested on the local cluster, never on a real server.
+- **The demo imitates the backend** with the same rules, checked against the real ones where they can be imported. It has no events, emails or database, and its canary release does not exist in the real cluster, which switches everyone at once.
+- **Address search depends on OpenStreetMap**, whose free service allows one request a second for a whole site. When it is not available, a tap on the map is enough, and the complaint has no address.
 - **Redis is required** — without it the gateway answers `503`, because it could not check revoked tokens or limit password guessing.
 - **Anyone who knows an email address can block its login** for 15 minutes with ten wrong passwords. Existing sessions keep working. Not in demo mode, which counts per visitor.
 - **With Docker Compose, alerts reach nobody by themselves** — they show up in Prometheus and Grafana, and only with monitoring switched on. On Kubernetes `alerts.enabled` sends them on. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
 - **Emails that wait or failed are not in the metrics** — the `NotificationLog` table has them, and each failure is in the log. A worker sends one email at a time.
 - **Traces are kept in memory** — the last 5000, until Jaeger restarts. Database queries and storage calls are not in them.
-- **Databases and Redis run once each** — the services can be doubled, these cannot in this setup. The public site is one server, and its backup is up to a day old.
+- **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
 - **A version that is bad only after the switch reaches users for about 20 seconds.** A route that few people use can fail without being noticed: the limit is 2% of all requests to a service.
 - **After a failed release nothing else is released** until its commit is reverted.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.
