@@ -29,7 +29,7 @@ jobs:
       - run: npm ci
         working-directory: demo
       # Its rules are compared with those of the real service
-      - run: npx turbo run build --filter=@civicpulse/shared-middleware --filter=@civicpulse/web
+      - run: npx turbo run build --filter=@civicpulse/complaint-service --filter=@civicpulse/web
       - name: The normal web app contains nothing of the demo
         run: "! grep -rlE 'civicpulse-demo|Continue as citizen|demo-storage' apps/web/dist"
       - run: npm run build
