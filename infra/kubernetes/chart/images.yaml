@@ -2,7 +2,7 @@
 # Changing one line here releases that one service.
 images:
   user-service: ghcr.io/palsoniii/civic-pulse/user-service:eb21857e3a5c@sha256:c3483968b8f6c82cfc814d76cc6b8f3abf2a4ced18d60d9b2faa6ec830c3df4e
-  notification-service: ghcr.io/palsoniii/civic-pulse/notification-service:f5617d10ae8e@sha256:bbbdd257e6a5cd2a26ea712c7d2005d6e7c944f0bd24d9b67c029bba3043c4d2
+  notification-service: ghcr.io/palsoniii/civic-pulse/notification-service:08ba907eb934@sha256:537d3d538ec2d081153fa1eac3ec44902ba3a76269ceee6f2291095cfc561a23
   media-service: ghcr.io/palsoniii/civic-pulse/media-service:ecf9816891da@sha256:ff5da1f31ff7b0a08ccd83584ee2636bd1fd93ae0c93f3fa303734bf2e3bc0e6
   complaint-service: ghcr.io/palsoniii/civic-pulse/complaint-service:ccd7dac23ad8@sha256:4a0b921b173ae1f73edd255d9f9385751bde52a6c91c414c2cd020f236ef3e23
   admin-service: ghcr.io/palsoniii/civic-pulse/admin-service:b0a6daebd366@sha256:e867c29c3aebde0408fe7db5fbcef414ffda550a8937964959e92f0db151e86d
