@@ -4,6 +4,10 @@
 
 **A microservices-based civic complaint and infrastructure resolution platform.**
 
+### [Open the demo](https://civicpulse-demo-self.vercel.app)
+
+The real web app with sample data in your browser, and a release console to try blue-green and canary releases. The services, databases and Kubernetes do not run there: they are in this repository and tested in CI.
+
 CivicPulse models the full lifecycle of a municipal complaint system — citizens report civic issues (potholes, water leaks, streetlight failures), the platform routes them through department assignment, tracks SLA compliance, and notifies citizens as status changes. Built as five independently deployable Node.js services behind a single API gateway, with Redis Streams driving async workflows and per-service PostgreSQL databases enforcing domain isolation.
 
 [![Node.js](https://img.shields.io/badge/Node.js-Express%205-339933?logo=node.js&logoColor=white)](https://expressjs.com/)
