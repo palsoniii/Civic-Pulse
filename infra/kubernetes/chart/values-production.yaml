@@ -1,3 +1,8 @@
-# The real server. The two addresses are examples until the domain is known (docs/RUNBOOK.md)
+# The real server. Change the two addresses to your domain (docs/RUNBOOK.md)
 webUrl: https://civicpulse.example.org
 photosUrl: https://photos.civicpulse.example.org
+
+demo: { enabled: true }
+backup: { enabled: true }
+alerts: { enabled: true }
+sealedSecrets: true

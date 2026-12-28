@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { AppError, createLogger } from "@civicpulse/shared-middleware";
 import { createRedisClient } from "@civicpulse/shared-redis";
+import { env } from "../config/env";
 
 const logger = createLogger("gateway:ratelimit");
 const redis = createRedisClient();
@@ -58,16 +59,22 @@ function rateLimit({ limit, windowSec, key, resetOnSuccess }: Limit): RequestHan
     return (req, res, next) => void check(req, res, next);
 }
 
+/** In the demo everyone uses the same accounts. There one visitor must not use up the limit of all others. */
+const perVisitorInDemo = (key: string, req: Request): string => (env.DEMO_MODE ? `${key}:${req.ip}` : key);
+
 /** For signed-in users. Place after authMiddleware. */
 export const limitPerUser = rateLimit({
     limit: 100,
     windowSec: 60,
-    key: (req) => (req.headers["x-user-id"] as string | undefined) ?? req.ip ?? "unknown",
+    key: (req) => perVisitorInDemo((req.headers["x-user-id"] as string | undefined) ?? req.ip ?? "unknown", req),
 });
 
 // shortcut: every IPv6 address counts separately, group them by /64 if abuse shows up
 export const limitPerIp = (route: string, limit: number, windowSec: number): RequestHandler =>
     rateLimit({ limit, windowSec, key: (req) => `${route}-ip:${req.ip}` });
+
+export const limitInTotal = (route: string, limit: number, windowSec: number): RequestHandler =>
+    rateLimit({ limit, windowSec, key: () => `${route}-total` });
 
 /** Stops guessing at one account from many addresses. The email is hashed so it is not stored in Redis. */
 export const limitLoginPerAccount = rateLimit({
@@ -76,6 +83,6 @@ export const limitLoginPerAccount = rateLimit({
     resetOnSuccess: true,
     key: (req) => {
         const email = String(req.body?.email ?? "").trim().toLowerCase();
-        return `login-account:${createHash("sha256").update(email).digest("hex")}`;
+        return perVisitorInDemo(`login-account:${createHash("sha256").update(email).digest("hex")}`, req);
     },
 });

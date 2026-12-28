@@ -58,18 +58,22 @@ async function release(message, changes) {
   const waiting = spawn("bash", ["scripts/k8s/wait.sh", "1500"], { env });
   let output = "";
   waiting.stdout.on("data", (d) => { output += d; });
-  const ended = new Promise((resolve) => { waiting.on("close", resolve); });
+  const closed = new Promise((resolve) => { waiting.on("close", resolve); });
   let code;
-  void ended.then((c) => { code = c; });
-  while (code === undefined) {
+  void closed.then((c) => { code = c; });
+  const look = () => {
     for (const s of services) {
       const { active } = phases(s);
       if (active !== before[s] && !seen[s].switched) seen[s].switched = now();
       if (active === before[s] && seen[s].switched && !seen[s].back) seen[s].back = now();
     }
-    await sleep(500);
-  }
-  return { ok: code === 0, output: output.trim(), started, ended: now(), seen };
+  };
+  while (code === undefined) { look(); await sleep(500); }
+  const ended = now();
+  // The release can end in the moment of the last switch, between two looks
+  look();
+  while (code !== 0 && Object.values(seen).some((s) => s.switched && !s.back) && now() < ended + 10) { await sleep(500); look(); }
+  return { ok: code === 0, output: output.trim(), started, ended, seen };
 }
 const workerImage = (name) => kubectl("get", "deployment", name, "-o", "jsonpath={.spec.template.spec.containers[0].image}");
 const migrationJobs = () => kubectl("get", "jobs", "-l", "app=complaint-service-migrate", "-o", "name").split("\n").length;

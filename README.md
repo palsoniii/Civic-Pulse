@@ -510,7 +510,7 @@ That update also signs everyone out once.
 
 ## Releases on Kubernetes
 
-The same images run on Kubernetes, where a new version replaces the old one without losing a request, and goes away by itself if it is bad. For now on your own machine; the public server comes next.
+The same images run on Kubernetes, where a new version replaces the old one without losing a request, and goes away by itself if it is bad. On your own machine, or on [a free server](#a-public-demo-for-free).
 
 ```mermaid
 flowchart LR
@@ -559,6 +559,8 @@ Measured on an Arm laptop, on a cluster limited to two CPUs. During all of it, m
 |---|---|---|
 | At rest | 3.2 GB | 44% |
 | During a switch | 3.0 GB | 51% |
+| With backups, alerts and demo mode, nobody visiting | 3.0 GB | 34% |
+| The same, while services switch | 3.0 GB | 47% |
 
 That leaves over 8 GB of the 12 GB server for its operating system and growth. Memory at rest is the higher one because it was measured last, after all releases.
 
@@ -579,6 +581,16 @@ flowchart LR
 ```
 
 GitHub has no access to the cluster: Argo CD reads the branch `deploy`, which only the pipeline writes to. Reverting a commit there brings the old image back without a build. Why: [ADR 9](docs/adr/0009-delivery-pipeline.md).
+
+### A public demo, for free
+
+Not online yet. Everything for it is here and tested on the local cluster: a server at Oracle Cloud as Terraform code, HTTPS, encrypted secrets, nightly backups, alerts on your phone, and a demo mode that is safe to leave open to everyone.
+
+```bash
+scripts/k8s/test-production.sh   # after up.sh. Deletes the data of the local cluster
+```
+
+This closes registration, signs in with the accounts of the login page, uploads a photo, backs everything up to storage outside the cluster, wipes it, restores it, loses the key of the secrets and puts it back, and releases a broken version, which has to ring a real ntfy server. Why it is built this way: [ADR 10](docs/adr/0010-production-server.md). How to set it up: [runbook](docs/RUNBOOK.md#set-up-the-real-server).
 
 How to release, go back and read an alert: [runbook](docs/RUNBOOK.md). Why it is built this way: [ADR 8](docs/adr/0008-kubernetes-blue-green.md).
 
@@ -602,11 +614,11 @@ Full per-service route lists (individual endpoints for complaint status updates,
 Being direct about this rather than leaving it implicit:
 
 - **Redis is required** — without it the gateway answers `503`, because it could not check revoked tokens or limit password guessing.
-- **Anyone who knows an email address can block its login** for 15 minutes with ten wrong passwords. Existing sessions keep working.
-- **Alerts reach nobody by themselves** — they show up in Prometheus and Grafana, and only with monitoring switched on. Sending them needs an Alertmanager and a decision about who gets them. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
+- **Anyone who knows an email address can block its login** for 15 minutes with ten wrong passwords. Existing sessions keep working. Not in demo mode, which counts per visitor.
+- **With Docker Compose, alerts reach nobody by themselves** — they show up in Prometheus and Grafana, and only with monitoring switched on. On Kubernetes `alerts.enabled` sends them on. Events that failed for good wait in `<stream>:dead` ([ADR 3](docs/adr/0003-event-retries.md)).
 - **Emails that wait or failed are not in the metrics** — the `NotificationLog` table has them, and each failure is in the log. A worker sends one email at a time.
 - **Traces are kept in memory** — the last 5000, until Jaeger restarts. Database queries and storage calls are not in them.
-- **Databases and Redis run once each** — the services can be doubled, these cannot in this setup.
+- **Databases and Redis run once each** — the services can be doubled, these cannot in this setup. The public site is one server, and its backup is up to a day old.
 - **A version that is bad only after the switch reaches users for about 20 seconds.** A route that few people use can fail without being noticed: the limit is 2% of all requests to a service.
 - **After a failed release nothing else is released** until its commit is reverted.
 - **No OpenAPI/Swagger docs** — route contracts are readable from source but not machine-generated yet.

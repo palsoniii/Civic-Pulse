@@ -1,0 +1,40 @@
+#cloud-config
+# Runs once, at the first start of the server. Anyone on the server can read this, so there is nothing secret in it.
+write_files:
+  - path: /etc/apt/apt.conf.d/52civicpulse
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+  - path: /etc/rancher/k3s/config.yaml
+    content: |
+      # Our Traefik uses the server's own ports, see infra/kubernetes/production/traefik.yaml
+      disable: [servicelb, metrics-server]
+      secrets-encryption: true
+      write-kubeconfig-mode: "0600"
+  - path: /usr/local/sbin/install-server
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      set -euxo pipefail
+      # Oracle's Ubuntu has a firewall of its own, which refuses everything but SSH, also between our containers.
+      # Its rules for Oracle's own services (InstanceServices) stay
+      rules=/etc/iptables/rules.v4
+      sed -i '/^-A FORWARD -j REJECT/d' $rules
+      if ! grep -q 'dports 80,443' $rules; then
+        sed -i '0,/^-A INPUT -j REJECT/s||-A INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT\n-A INPUT -s 10.42.0.0/16 -j ACCEPT\n-A INPUT -s 10.43.0.0/16 -j ACCEPT\n&|' $rules
+      fi
+      iptables-restore < $rules
+
+      # The server gets its public address a moment after it starts
+      until curl -fsS -m 10 -o /dev/null https://github.com; do sleep 5; done
+
+      # Kubernetes, in the version that we test with
+      version='v1.37.4+k3s1'
+      curl -fsSL --retry 10 -o /tmp/k3s "https://github.com/k3s-io/k3s/releases/download/${version/+/%2B}/k3s-arm64"
+      echo '01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0  /tmp/k3s' | sha256sum -c
+      install -m 755 /tmp/k3s /usr/local/bin/k3s
+      curl -fsSL --retry 10 -o /tmp/install.sh "https://raw.githubusercontent.com/k3s-io/k3s/7543011913203918f19d4049d8cc58ab42d67605/install.sh"
+      echo 'ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  /tmp/install.sh' | sha256sum -c
+      INSTALL_K3S_SKIP_DOWNLOAD=true sh /tmp/install.sh
+runcmd:
+  - /usr/local/sbin/install-server

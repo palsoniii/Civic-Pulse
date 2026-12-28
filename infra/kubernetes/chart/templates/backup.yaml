@@ -1,0 +1,108 @@
+{{- define "restic" -}}
+image: {{ .Values.thirdParty.restic }}
+envFrom: [{ secretRef: { name: backup } }]
+resources:
+  requests: { cpu: 25m, memory: 64Mi }
+  limits: { cpu: "1", memory: 512Mi }
+{{ include "containerSecurity" . }}
+{{- end }}
+{{- define "psql" -}}
+image: {{ .Values.thirdParty.postgres }}
+env:
+  - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: postgres, key: postgres } } }
+  - { name: DATABASES, value: "{{ range .Values.services }}{{ with .database }}{{ . }} {{ end }}{{ end }}" }
+  - { name: MODE, value: check }
+resources:
+  requests: { cpu: 25m, memory: 32Mi }
+  limits: { cpu: "1", memory: 256Mi }
+{{ include "containerSecurity" . }}
+{{- end }}
+{{- define "backupVolumes" -}}
+volumes:
+  - { name: scripts, configMap: { name: backup } }
+  - { name: work, emptyDir: {} }
+  - { name: tmp, emptyDir: {} }
+  - { name: photos, persistentVolumeClaim: { claimName: data-storage-0 } }
+{{- end }}
+{{- if .Values.backup.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: backup, annotations: { {{ include "wave" -5 }} } }
+data:
+  {{- range list "dump.sh" "count.sql" "backup.sh" "restore.sh" }}
+  {{ . }}: |
+    {{- $.Files.Get (printf "files/%s" .) | nindent 4 }}
+  {{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: backup, annotations: { {{ include "wave" -4 }} } }
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata: { labels: { app: backup } }
+        spec:
+          restartPolicy: Never
+          {{- include "podSecurity" 1000 | nindent 10 }}
+          initContainers:
+            - name: dump
+              command: [sh, /scripts/dump.sh]
+              {{- include "psql" . | nindent 14 }}
+              volumeMounts: [{ name: scripts, mountPath: /scripts }, { name: work, mountPath: /work }, { name: tmp, mountPath: /tmp }]
+          containers:
+            - name: store
+              command: [sh, /scripts/backup.sh]
+              env: [{ name: MAX_GB, value: {{ .Values.backup.maxGB | quote }} }, { name: RESTIC_CACHE_DIR, value: /tmp/cache }]
+              {{- include "restic" . | nindent 14 }}
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+                - { name: tmp, mountPath: /tmp }
+                - { name: photos, mountPath: /photos, readOnly: true }
+          {{- include "backupVolumes" . | nindent 10 }}
+---
+# A backup that nobody has restored is only a hope. scripts/production/restore.sh uses the same job for a real restore
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: restore-check, annotations: { {{ include "wave" -4 }} } }
+spec:
+  schedule: {{ .Values.backup.checkSchedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata: { labels: { app: restore-check } }
+        spec:
+          restartPolicy: Never
+          {{- include "podSecurity" 1000 | nindent 10 }}
+          initContainers:
+            - name: fetch
+              command:
+                - sh
+                - -euc
+                - |
+                  restic restore --quiet "$SNAPSHOT:/work" --target /work/work
+                  [ "$MODE" != replace ] || restic restore --quiet "$SNAPSHOT:/photos" --target /photos --delete
+              env: [{ name: MODE, value: check }, { name: SNAPSHOT, value: latest }, { name: RESTIC_CACHE_DIR, value: /tmp/cache }]
+              {{- include "restic" . | nindent 14 }}
+              volumeMounts: [{ name: work, mountPath: /work }, { name: tmp, mountPath: /tmp }, { name: photos, mountPath: /photos }]
+          containers:
+            - name: restore
+              command: [sh, /scripts/restore.sh]
+              {{- include "psql" . | nindent 14 }}
+              volumeMounts: [{ name: scripts, mountPath: /scripts }, { name: work, mountPath: /work }, { name: tmp, mountPath: /tmp }]
+          {{- include "backupVolumes" . | nindent 10 }}
+{{- end }}

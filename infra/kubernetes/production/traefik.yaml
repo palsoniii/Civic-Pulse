@@ -1,0 +1,24 @@
+# As infra/kubernetes/traefik.yaml, with HTTPS. Traefik gets the certificates from Let's Encrypt itself and renews them
+# 30 days before they end
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata: { name: traefik, namespace: kube-system }
+spec:
+  valuesContent: |
+    service: { spec: { type: ClusterIP } }
+    ports:
+      web:
+        hostPort: 80
+        http: { redirections: { entryPoint: { to: websecure, scheme: https, permanent: true } } }
+      websecure: { hostPort: 443 }
+    certificatesResolvers:
+      letsencrypt: { acme: { storage: /data/acme.json, httpChallenge: { entryPoint: web } } }
+    # Keeps the certificates. Let's Encrypt gives only a few a week for one name
+    persistence: { enabled: true, size: 128Mi }
+    # Among them: when each certificate ends
+    metrics: { prometheus: { service: { enabled: true } } }
+    # Two cannot have the same port, so the old one stops first
+    updateStrategy: { rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
+    resources:
+      requests: { cpu: 50m, memory: 48Mi }
+      limits: { cpu: "1", memory: 192Mi }

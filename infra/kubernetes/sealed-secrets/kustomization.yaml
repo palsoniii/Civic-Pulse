@@ -1,0 +1,13 @@
+# Sealed Secrets decrypts the secrets that are in Git. Only the cluster has the key.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [controller.yaml]
+images:
+  - name: docker.io/bitnami/sealed-secrets-controller
+    digest: sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b
+patches:
+  - target: { kind: Deployment, name: sealed-secrets-controller }
+    patch: |
+      # One key for good. It would make a new one every month, and a copy of the first would no longer be enough
+      - { op: replace, path: /spec/template/spec/containers/0/args, value: [--update-status, --key-renew-period=0] }
+      - { op: add, path: /spec/template/spec/containers/0/resources, value: { requests: { cpu: 5m, memory: 24Mi }, limits: { cpu: 200m, memory: 96Mi } } }

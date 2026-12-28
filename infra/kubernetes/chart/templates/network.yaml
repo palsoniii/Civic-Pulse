@@ -24,7 +24,7 @@ spec:
         {{- end }}
       ports: [{ port: {{ .port }} }]
 {{- end }}
-{{- $withDatabase := list }}
+{{- $withDatabase := list "demo-reset" "backup" "restore-check" }}
 {{- $backends := list }}
 {{- $measured := list }}
 {{- range $name, $s := .Values.services }}
@@ -45,4 +45,9 @@ spec:
 {{- include "allow" (dict "to" "redis" "from" $backends "port" 6379) }}
 {{- include "allow" (dict "to" "mail" "from" (list "notification-worker") "port" 1025) }}
 {{- include "allow" (dict "to" "jaeger" "from" $backends "port" 4318) }}
+{{- if .Values.alerts.enabled }}
+{{- include "allow" (dict "to" "alertmanager" "from" (list "prometheus") "port" 9093) }}
+{{- include "allow" (dict "to" "node-exporter" "from" (list "prometheus") "port" 9100) }}
+{{- include "allow" (dict "to" "kube-state-metrics" "from" (list "prometheus") "port" 8080) }}
+{{- end }}
 {{- include "allow" (dict "to" "prometheus" "from" (list "grafana") "namespace" "argo-rollouts" "pod" "argo-rollouts" "port" 9090) }}

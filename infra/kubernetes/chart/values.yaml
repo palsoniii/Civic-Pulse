@@ -64,6 +64,7 @@ services:
     callers: [web]
     env:
       TRUST_PROXY: "{{ .Values.trustProxy }}"
+      DEMO_MODE: "{{ .Values.demo.enabled }}"
       ALLOWED_ORIGINS: "{{ .Values.webUrl }}"
       USER_SERVICE_URL: http://user-service:3001
       COMPLAINT_SERVICE_URL: http://complaint-service:3002
@@ -83,6 +84,31 @@ release:
 mail:
   enabled: true
 
+# A public demo with shared accounts. DELETES ALL DATA at the start and every night, and fills in made-up complaints.
+# Registration is closed, and emails stay in the inbox above
+demo:
+  enabled: false
+  resetSchedule: "0 3 * * *"
+  resetAt: "03:00 UTC"
+  # Shown on the login page, so these are no secrets
+  accounts:
+    - { name: Citizen, email: citizen@demo.example, password: demo-citizen }
+    - { name: Admin, email: admin@demo.example, password: demo-admin }
+
+# Every night, encrypted, outside the server. Needs the secret "backup" (scripts/production/secrets.sh)
+backup:
+  enabled: false
+  schedule: "30 1 * * *"
+  checkSchedule: "30 2 * * 0" # restores the newest one into empty databases, every Sunday
+  maxGB: 15 # Oracle gives 20 for free
+
+# Sends alerts to the address in the secret "alerts"
+alerts:
+  enabled: false
+
+# Reads encrypted secrets from sealed/ of this chart
+sealedSecrets: false
+
 disk: { postgres: 5Gi, redis: 1Gi, storage: 10Gi, prometheus: 2Gi }
 
 traceSampleRatio: "1"
@@ -95,4 +121,8 @@ thirdParty:
   k6: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
   prometheus: prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9
   grafana: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+  restic: restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+  alertmanager: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+  nodeExporter: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+  kubeStateMetrics: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
   jaeger: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e

@@ -1,0 +1,61 @@
+# About the server and the releases, so only on Kubernetes. Tested by alerts-cluster.test.yml: scripts/test-alerts.sh
+groups:
+  - name: cluster
+    rules:
+      - alert: ReleaseRolledBack
+        expr: max by (name) (rollout_info{phase=~"Abort|Error|Timeout|InvalidSpec"}) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The new version of {{ $labels.name }} failed its checks. Users are on the old one. Revert its commit"
+
+      # All seven services take about 17 minutes. A failed migration ends here
+      - alert: ReleaseStuck
+        expr: max by (name) (argocd_app_info{sync_status!="Synced"}) > 0
+        for: 30m
+        labels: { severity: critical }
+        annotations:
+          summary: "The cluster does not run what is in Git. See 'A release failed' in docs/RUNBOOK.md"
+
+      # Everything is on one disk: databases, photos, images. Kubernetes starts to stop pods at 15%. A container sees
+      # that disk behind its own /etc/hosts
+      - alert: DiskAlmostFull
+        expr: min(node_filesystem_avail_bytes{mountpoint="/etc/hosts"} / node_filesystem_size_bytes{mountpoint="/etc/hosts"}) < 0.25
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the disk is free"
+
+      # Also when it never ran
+      - alert: NightlyJobFailed
+        expr: |
+          time() - max by (cronjob) (
+            kube_cronjob_status_last_successful_time{cronjob=~"backup|demo-reset"} or kube_cronjob_created{cronjob=~"backup|demo-reset"}
+          ) > 26 * 3600
+        labels: { severity: critical }
+        annotations:
+          summary: "The nightly {{ $labels.cronjob }} has not worked for {{ $value | humanizeDuration }}"
+
+      - alert: RestoreCheckFailed
+        expr: |
+          time() - max by (cronjob) (
+            kube_cronjob_status_last_successful_time{cronjob="restore-check"} or kube_cronjob_created{cronjob="restore-check"}
+          ) > 8 * 86400
+        labels: { severity: critical }
+        annotations:
+          summary: "The weekly test of the backup has not worked for {{ $value | humanizeDuration }}"
+
+      # They renew themselves 30 days before the end
+      - alert: CertificateExpires
+        expr: min by (sans) (traefik_tls_certs_not_after{cn!="TRAEFIK DEFAULT CERT"}) - time() < 14 * 86400
+        for: 1h
+        labels: { severity: critical }
+        annotations:
+          summary: "The certificate of {{ $labels.sans }} ends in {{ $value | humanizeDuration }} and was not renewed"
+
+      # Without its numbers none of the alerts above can fire
+      - alert: MonitoringBroken
+        expr: up{job="cluster"} == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prometheus gets no numbers from {{ $labels.instance }}"

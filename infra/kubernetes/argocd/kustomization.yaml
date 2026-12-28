@@ -27,10 +27,13 @@ patches:
         # Everything else in the cluster is none of its business, and would cost memory
         resource.inclusions: |
           - apiGroups: ["", apps, batch, networking.k8s.io, rbac.authorization.k8s.io]
-            kinds: [ConfigMap, Service, ServiceAccount, PersistentVolumeClaim, Deployment, StatefulSet, ReplicaSet, Pod, Job, Ingress, NetworkPolicy, Role, RoleBinding]
+            kinds: [ConfigMap, Service, ServiceAccount, PersistentVolumeClaim, Deployment, StatefulSet, ReplicaSet, Pod, Job, CronJob, Ingress, NetworkPolicy, Role, RoleBinding]
             clusters: ["*"]
           - apiGroups: [argoproj.io]
             kinds: [Rollout, AnalysisTemplate, AnalysisRun]
+            clusters: ["*"]
+          - apiGroups: [bitnami.com]
+            kinds: [SealedSecret]
             clusters: ["*"]
         # It would wait for the address of a load balancer. We have none: Traefik uses the ports of the server
         resource.customizations.health.networking.k8s.io_Ingress: |

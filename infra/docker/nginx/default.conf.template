@@ -16,6 +16,12 @@ server {
         return 200 "ok";
     }
 
+    location = /demo.json {
+        default_type application/json;
+        add_header Cache-Control "no-cache";
+        return 200 '${DEMO}';
+    }
+
     location /api/ {
         proxy_pass $gateway;
         proxy_http_version 1.1;
