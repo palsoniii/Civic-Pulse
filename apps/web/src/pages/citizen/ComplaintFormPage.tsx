@@ -3,14 +3,13 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useNavigate } from 'react-router-dom';
-import { MapPin } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useCreateComplaint } from '@/hooks/useComplaints';
 import { usePhotos } from '@/hooks/usePhotos';
+import { LocationPicker } from '@/components/complaints/LocationPicker';
 import { PhotoPicker } from '@/components/complaints/PhotoPicker';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
-import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import type { ComplaintCategory, Priority } from '@/types';
@@ -18,8 +17,10 @@ import type { ComplaintCategory, Priority } from '@/types';
 const schema = z.object({
   category: z.enum(['POTHOLE', 'GARBAGE', 'WATER_LEAK', 'STREETLIGHT', 'OTHER'], 'Please select a category'),
   description: z.string().min(20, 'Description must be at least 20 characters').max(1000),
-  lat: z.coerce.number().min(-90).max(90),
-  lng: z.coerce.number().min(-180).max(180),
+  place: z.object(
+    { lat: z.number(), lng: z.number(), address: z.string().optional() },
+    'Please show us where it is'
+  ),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(),
 });
 
@@ -52,7 +53,6 @@ export function ComplaintFormPage() {
     register,
     handleSubmit,
     control,
-    setValue,
     formState: { errors },
     setError,
   } = useForm<z.input<typeof schema>, unknown, FormValues>({
@@ -74,8 +74,7 @@ export function ComplaintFormPage() {
       ({ id: complaintId } = await createComplaint({
         category: values.category as ComplaintCategory,
         description: values.description,
-        lat: values.lat,
-        lng: values.lng,
+        ...values.place,
         priority: values.priority as Priority | undefined,
       }));
     } catch {
@@ -85,14 +84,6 @@ export function ComplaintFormPage() {
     toast.success('Complaint submitted successfully.');
     setSavedId(complaintId);
     await uploadPhotos(complaintId);
-  };
-
-  const useCurrentLocation = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      setValue('lat', parseFloat(pos.coords.latitude.toFixed(6)));
-      setValue('lng', parseFloat(pos.coords.longitude.toFixed(6)));
-    });
   };
 
   return (
@@ -144,43 +135,13 @@ export function ComplaintFormPage() {
             )}
           </div>
 
-          {/* Location */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm font-medium text-gray-700">Location *</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                leftIcon={<MapPin size={14} />}
-                onClick={useCurrentLocation}
-              >
-                Use my location
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <Input
-                id="complaint-lat"
-                label="Latitude"
-                type="number"
-                step="any"
-                placeholder="e.g. 12.9716"
-                required
-                error={errors.lat?.message}
-                {...register('lat')}
-              />
-              <Input
-                id="complaint-lng"
-                label="Longitude"
-                type="number"
-                step="any"
-                placeholder="e.g. 77.5946"
-                required
-                error={errors.lng?.message}
-                {...register('lng')}
-              />
-            </div>
-          </div>
+          <Controller
+            name="place"
+            control={control}
+            render={({ field }) => (
+              <LocationPicker value={field.value} error={errors.place?.message} onChange={field.onChange} />
+            )}
+          />
 
           <Controller
             name="priority"

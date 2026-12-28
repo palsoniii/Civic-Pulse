@@ -50,6 +50,8 @@ export interface Complaint {
   description: string;
   lat: number;
   lng: number;
+  /** Older complaints have none */
+  address?: string | null;
   priority: Priority;
   status: ComplaintStatus;
   departmentId?: string;

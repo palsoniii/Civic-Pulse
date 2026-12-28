@@ -12,6 +12,7 @@ export interface CreateComplaintInput {
   description: string;
   lat: number;
   lng: number;
+  address?: string;
   priority?: Priority;
 }
 
