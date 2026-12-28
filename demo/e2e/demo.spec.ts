@@ -59,6 +59,8 @@ test('the versions differ in how a place is given', async ({ page }) => {
   await expect(page.getByLabel('Latitude')).toBeVisible();
   await page.goto('/green/complaints/new'); // still signed in
   await expect(page.getByRole('region', { name: 'Map' })).toBeVisible();
+  // Only the content scrolls, so the banner stays
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
   await expect(page.getByLabel('Latitude')).toHaveCount(0);
 });
 

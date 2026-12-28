@@ -1,0 +1,4 @@
+/* The hidden file input of the complaint form is placed against the page, which makes the whole window scroll */
+main {
+  position: relative;
+}

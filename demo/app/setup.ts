@@ -1,3 +1,4 @@
+import './demo.css';
 import axios, { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios';
 import { z } from 'zod';
 import { ApiError, createState, handle, savePhoto, STORAGE_URL, type State } from './backend';
