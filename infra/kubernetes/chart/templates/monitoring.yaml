@@ -4,7 +4,10 @@ prometheus.yml: |
     # Short, because a release is judged by these numbers and a bad one should not stay long
     scrape_interval: 5s
     evaluation_interval: 15s
-  rule_files: [alerts.yml]
+  rule_files: [alerts.yml, alerts-cluster.yml]
+  {{- if .Values.alerts.enabled }}
+  alerting: { alertmanagers: [{ static_configs: [{ targets: ["alertmanager:9093"] }] }] }
+  {{- end }}
   scrape_configs:
     - job_name: civicpulse
       # Every pod with a port called "metrics". Two of a service during a release
@@ -16,8 +19,19 @@ prometheus.yml: |
         # Jobs and pods that have ended
         - { source_labels: [__meta_kubernetes_pod_phase], regex: Succeeded|Failed, action: drop }
         - { source_labels: [__meta_kubernetes_pod_label_app], target_label: app }
+    {{- if .Values.alerts.enabled }}
+    # The server and the tools around the services. Every 30 s is enough here
+    - job_name: cluster
+      scrape_interval: 30s
+      static_configs:
+        - targets: [node-exporter:9100, kube-state-metrics:8080]
+        - targets: [argocd-metrics.argocd:8082, argo-rollouts-metrics.argo-rollouts:8090]
+        - targets: [traefik-metrics.kube-system:9100]
+    {{- end }}
 alerts.yml: |
   {{- .Files.Get "files/alerts.yml" | nindent 2 }}
+alerts-cluster.yml: |
+  {{- .Files.Get "files/alerts-cluster.yml" | nindent 2 }}
 {{- end -}}
 apiVersion: v1
 kind: ServiceAccount

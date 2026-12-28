@@ -1,0 +1,109 @@
+{{- define "alertmanagerConfig" -}}
+route: { receiver: people, group_by: [alertname], group_wait: 15s, group_interval: 2m, repeat_interval: 12h }
+receivers:
+  - name: people
+    webhook_configs: [{ url_file: /secrets/url, send_resolved: true }]
+{{- end }}
+{{- if .Values.alerts.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: alertmanager, annotations: { {{ include "wave" -5 }} } }
+data:
+  alertmanager.yml: |
+    {{- include "alertmanagerConfig" . | nindent 4 }}
+{{- range list (dict "name" "alertmanager" "port" 9093) (dict "name" "node-exporter" "port" 9100) (dict "name" "kube-state-metrics" "port" 8080) }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: {{ .name }}, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { app: {{ .name }} }
+  ports: [{ port: {{ .port }} }]
+{{- end }}
+---
+# Sends the alerts of Prometheus to a phone
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: alertmanager, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { matchLabels: { app: alertmanager } }
+  template:
+    metadata:
+      labels: { app: alertmanager }
+      annotations: { config: {{ include "alertmanagerConfig" . | sha256sum | trunc 8 | quote }} }
+    spec:
+      {{- include "podSecurity" 65534 | nindent 6 }}
+      containers:
+        - name: alertmanager
+          image: {{ .Values.thirdParty.alertmanager }}
+          args: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/data, --cluster.listen-address=]
+          ports: [{ containerPort: 9093 }]
+          readinessProbe: { httpGet: { path: /-/ready, port: 9093 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/alertmanager }
+            - { name: secret, mountPath: /secrets }
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: config, configMap: { name: alertmanager } }
+        - { name: secret, secret: { secretName: alerts } }
+        - { name: data, emptyDir: {} }
+---
+# How full the disk is
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: node-exporter, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { matchLabels: { app: node-exporter } }
+  template:
+    metadata: { labels: { app: node-exporter } }
+    spec:
+      {{- include "podSecurity" 65534 | nindent 6 }}
+      containers:
+        - name: node-exporter
+          image: {{ .Values.thirdParty.nodeExporter }}
+          args: [--collector.disable-defaults, --collector.filesystem, "--collector.filesystem.mount-points-exclude=^/(dev|proc|sys)($|/)"]
+          ports: [{ containerPort: 9100 }]
+          resources:
+            requests: { cpu: 5m, memory: 12Mi }
+            limits: { cpu: 100m, memory: 32Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+---
+# When each nightly job last worked
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: kube-state-metrics, annotations: { {{ include "wave" -5 }} } }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: kube-state-metrics, annotations: { {{ include "wave" -5 }} } }
+rules: [{ apiGroups: [batch], resources: [cronjobs], verbs: [get, list, watch] }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: kube-state-metrics, annotations: { {{ include "wave" -5 }} } }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: kube-state-metrics }
+subjects: [{ kind: ServiceAccount, name: kube-state-metrics }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: kube-state-metrics, annotations: { {{ include "wave" -5 }} } }
+spec:
+  selector: { matchLabels: { app: kube-state-metrics } }
+  template:
+    metadata: { labels: { app: kube-state-metrics } }
+    spec:
+      {{- include "podSecurity" 65534 | replace "automountServiceAccountToken: false" "serviceAccountName: kube-state-metrics" | nindent 6 }}
+      containers:
+        - name: kube-state-metrics
+          image: {{ .Values.thirdParty.kubeStateMetrics }}
+          args: [--resources=cronjobs, "--namespaces={{ .Release.Namespace }}"]
+          ports: [{ containerPort: 8080 }]
+          resources:
+            requests: { cpu: 5m, memory: 24Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          {{- include "containerSecurity" . | nindent 10 }}
+{{- end }}
