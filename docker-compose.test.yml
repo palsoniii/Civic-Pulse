@@ -2,7 +2,7 @@
 name: civicpulse-test
 services:
   postgres:
-    image: postgres:15-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: test
       POSTGRES_PASSWORD: test
